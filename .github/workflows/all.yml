@@ -1,0 +1,28 @@
+name: Bakcell + Nar birlikdə
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Rejim hər ikisi üçün: premium, sade və ya all'
+        type: choice
+        required: true
+        default: 'all'
+        options:
+          - premium
+          - sade
+          - all
+
+permissions:
+  actions: write
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start both scrapers at the same time
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run bakcell.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" -f mode="${{ github.event.inputs.mode }}" -f min_price=3
+          gh workflow run nar.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" -f mode="${{ github.event.inputs.mode }}"

@@ -1,0 +1,15 @@
+# Dev notes (key decisions)
+
+- Repos (Dec 15 2026): scripts run in public Eminlist/Dust (free Actions minutes); numbers go to private Eminlist/Nomrem via secret DB_TOKEN (workflow env DB_REPO). Jobs check out Nomrem into the workspace root and Dust into `bot/`, so OUT_DIR paths are the same locally and remotely. Bakcell INDEX_FILE=.index/bakcell_sade_index.json.gz in Nomrem.
+- Layout: scripts `Bakcell/bakcell.py`, `Nar/nar.py`; numbers ONLY in Nomrem `DB/Bakcell/` and `DB/Nar/` (owner's wish, Dec 15 2026). Bakcell index stays `Bakcell/data/`. Workflows: bakcell.yml, nar.yml, all.yml (starts both), cleanup.yml. Paths env-configurable (OUT_DIR, INDEX_FILE).
+- Schedule: both only `0 0 * * *` (04:00 Baku). Auto-continue: bakcell.yml `finish` job re-dispatches resume=true after a failed scrape (attempt input, max 5); nar.yml General crawl checkpoints to state/ (cache key nar-state-<base_run>-<shard>-...), `finish` job reads job conclusions and re-dispatches only failed parts (parts input, P=premium, digits=shards; base_run; attempt max 12). Time limit in nar.py exits with error after saving (DAVAM). Manual cancel does not continue (!cancelled()).
+- Nar empty shard (0/1: no msisdn starts with it) is not an error when the base had none for it either.
+- Script: `Bakcell/bakcell.py`; workflow `.github/workflows/bakcell.yml` (cron 0 0 * * *, auto-restart at 330 min via cache `state/`).
+- Output: `DB/Bakcell/` -> `<English>_<price>.json` (numbers only, `055 xxx xx xx`), `DB/Bakcell/Simple_<price>/` (one folder per exact price, files `0PP_DD.json`), `DB/Bakcell/Dublikat.json`. No `Satilan.json` (not wanted).
+- Every run deletes numbers no longer on the site (sold) in every mode (premium/sade/all). Duplicates: keep cheapest.
+- Sade uses pattern crawl + incremental index `Bakcell/data/sade_index.json.gz` (full refresh every 28 days or FULL=true). First full build ~30-40 h; later daily runs are short.
+- Site cap ~9 req/s: more runners do not help. Net-zero changes in a node may be missed (~1-2%).
+- Verify a finished run: log `toplanan` == `saytda`; `DB/Bakcell/Simple_3/055_00.json...` exist; index committed; old `1.json` chunk purged.
+- Nar (`Nar/nar.py`): API `esim.nar.az/api/number-discovery/stock` needs headers `provider-id: 1`, `referrer: 2`, Referer nar.az. size max 50, no totals in the reply, plain paging repeats items (unique pages are not reliable) -> prefix crawl like Bakcell, no incremental index (no totals). Levels from `/stock/levels`; General (levelId 8, 0 AZN) ~13M numbers crawled in 10 shards (first msisdn digit), ~25 req/s per runner. All GitHub writes retry on 409 (parallel jobs commit to one branch).
+- Azercell: no public number API found (azercell.com 'Select special number' loads no list; azercellim.com unreachable). Not implemented.
+- Nar prices (checked Dec 15 2026 via a probe run): /levels lists ids 4,5,6,7,8,10 (500,300,200,55,0,30); ids 1-3, 9, 11-20 empty. API General price 0, nar.az shows 3 -> written as 3 (GENERAL_PRICE). Site filter also shows 1000/2000 AZN (2000 empty on the site); nar.py asks unlisted ids 1-12 in premium mode. General goes to `DB/Nar/Simple_<price>/`.

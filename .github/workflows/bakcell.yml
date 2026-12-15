@@ -1,0 +1,169 @@
+name: Bakcell Nömrə Skraper
+
+on:
+  schedule:
+    - cron: '0 0 * * *'   # hər gün 04:00 Bakı vaxtı (UTC+4)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Rejim: premium (Sadəyə kimi hamısı), sade (yalnız Sadə) və ya all (tam baza)'
+        type: choice
+        required: true
+        default: 'premium'
+        options:
+          - premium
+          - sade
+          - all
+      min_price:
+        description: 'Minimum qiymət (₼), maksimum limitsizdir'
+        required: true
+        default: '3'
+      full:
+        description: 'Artımlı yox, tam yoxlama (indeksi sıfırla)'
+        type: boolean
+        default: false
+      resume:
+        description: 'Yarımçıq run-u davam etdir (limitdən sonra avtomatik true olur)'
+        type: boolean
+        default: false
+      attempt:
+        description: 'Daxili (boş saxla): xətadan sonra neçənci avtomatik davam'
+        required: false
+        default: '0'
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  DB_REPO: Eminlist/Nomrem   # gizli baza reposu: nömrələr bura yazılır (DB/Bakcell, DB/Nar)
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.check.outputs.go }}
+    steps:
+      - name: Skip a scheduled run while another run is active
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DB_TOKEN: ${{ secrets.DB_TOKEN }}
+        run: |
+          if [ -z "$DB_TOKEN" ]; then
+            echo "::error::DB_TOKEN açarı yoxdur. Dust → Settings → Secrets and variables → Actions → New repository secret (Name: DB_TOKEN)."
+            exit 1
+          fi
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          others=0
+          for st in in_progress queued; do
+            n=$(gh api "repos/${{ github.repository }}/actions/workflows/bakcell.yml/runs?status=$st" \
+                --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length")
+            others=$((others + n))
+          done
+          if [ "$others" -gt 0 ]; then echo "Başqa run işləyir — gündəlik run keçildi."; echo "go=false" >> "$GITHUB_OUTPUT"
+          else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+
+  scrape:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout the private base (DB_REPO)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DB_REPO }}
+          token: ${{ secrets.DB_TOKEN }}
+      - name: Checkout the scripts (this repo)
+        uses: actions/checkout@v4
+        with:
+          path: bot
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: bot/requirements.txt
+
+      - name: Install Python packages
+        run: pip install -r bot/requirements.txt
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('bot/requirements.txt') }}
+
+      - name: Install Chromium (cache miss)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: playwright install chromium --with-deps
+
+      - name: Install system deps (cache hit)
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: playwright install-deps chromium
+
+      - name: Restore progress (resume)
+        if: github.event.inputs.resume == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: scrape-state-${{ github.event.inputs.mode || 'all' }}-${{ github.event.inputs.min_price || '3' }}-none
+          restore-keys: scrape-state-${{ github.event.inputs.mode || 'all' }}-${{ github.event.inputs.min_price || '3' }}-
+
+      - name: Run scraper
+        id: scrape
+        env:
+          MODE: ${{ github.event.inputs.mode || 'all' }}
+          MIN_PRICE: ${{ github.event.inputs.min_price || '3' }}
+          RESUME: ${{ github.event.inputs.resume }}
+          FULL: ${{ github.event.inputs.full }}
+          INDEX_FILE: .index/bakcell_sade_index.json.gz
+          GITHUB_TOKEN: ${{ secrets.DB_TOKEN }}
+          GITHUB_REPO: ${{ env.DB_REPO }}
+          GITHUB_BRANCH: main
+        run: python bot/Bakcell/bakcell.py
+
+      - name: Save progress
+        if: always() && hashFiles('state/**') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: scrape-state-${{ github.event.inputs.mode || 'all' }}-${{ github.event.inputs.min_price || '3' }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Restart to continue (6 hour limit)
+        if: steps.scrape.outputs.incomplete == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run bakcell.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" \
+            -f mode="${{ github.event.inputs.mode || 'all' }}" \
+            -f min_price="${{ github.event.inputs.min_price || '3' }}" \
+            -f resume=true
+
+  finish:
+    needs: [gate, scrape]
+    if: ${{ !cancelled() && needs.gate.outputs.go == 'true' && needs.scrape.result == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Continue after an error (saved progress is kept)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_MODE: ${{ github.event.inputs.mode || 'all' }}
+          IN_MIN: ${{ github.event.inputs.min_price || '3' }}
+          IN_ATTEMPT: ${{ github.event.inputs.attempt }}
+        run: |
+          mode=$(printf '%s' "$IN_MODE" | tr -cd 'a-z')
+          min=$(printf '%s' "$IN_MIN" | tr -cd '0-9.')
+          prev=$(printf '%s' "$IN_ATTEMPT" | tr -cd '0-9'); next=$(( ${prev:-0} + 1 ))
+          if [ "$next" -gt 5 ]; then
+            echo "::error::5 dəfə xətadan sonra davam etdirildi, yenə alınmadı. Növbəti gündəlik run yenidən yoxlayacaq."
+            exit 1
+          fi
+          echo "Xəta oldu — 2 dəqiqədən sonra qaldığı yerdən davam edir (cəhd $next)."
+          sleep 120
+          gh workflow run bakcell.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" \
+            -f mode="$mode" -f min_price="$min" -f resume=true -f attempt="$next"
