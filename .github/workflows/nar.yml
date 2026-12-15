@@ -1,0 +1,189 @@
+name: Nar Nömrə Skraper
+
+on:
+  schedule:
+    - cron: '0 0 * * *'    # hər gün 04:00 Bakı vaxtı (UTC+4): qiymətli səviyyələr + General
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Rejim: premium (qiymətli səviyyələr), sade (yalnız adi General, 3 ₼) və ya all (hamısı)'
+        type: choice
+        required: true
+        default: 'all'
+        options:
+          - premium
+          - sade
+          - all
+      parts:
+        description: 'Daxili (boş saxla): davam etdiriləcək hissələr, P = qiymətli, 0-9 = General hissələri'
+        required: false
+        default: ''
+      base_run:
+        description: 'Daxili (boş saxla): davam edən ilk run-un nömrəsi'
+        required: false
+        default: ''
+      attempt:
+        description: 'Daxili (boş saxla): neçənci avtomatik davam'
+        required: false
+        default: '0'
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  DB_REPO: Eminlist/Nomrem   # gizli baza reposu: nömrələr bura yazılır (DB/Bakcell, DB/Nar)
+  MAX_ATTEMPTS: '12'   # avtomatik davam sayı (6 saat limiti + xətalar), sonra dayanır
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.check.outputs.go }}
+      mode: ${{ steps.check.outputs.mode }}
+      premium: ${{ steps.check.outputs.premium }}
+      shards: ${{ steps.check.outputs.shards }}
+      base: ${{ steps.check.outputs.base }}
+    steps:
+      - name: Pick the parts and skip a scheduled run while another run is active
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_MODE: ${{ github.event.inputs.mode }}
+          IN_PARTS: ${{ github.event.inputs.parts }}
+          IN_BASE: ${{ github.event.inputs.base_run }}
+          IN_ATTEMPT: ${{ github.event.inputs.attempt }}
+          DB_TOKEN: ${{ secrets.DB_TOKEN }}
+        run: |
+          if [ -z "$DB_TOKEN" ]; then
+            echo "::error::DB_TOKEN açarı yoxdur. Dust → Settings → Secrets and variables → Actions → New repository secret (Name: DB_TOKEN)."
+            exit 1
+          fi
+          mode=$(printf '%s' "$IN_MODE" | tr -cd 'a-z')
+          case "$mode" in premium|sade|all) ;; *) mode=all ;; esac
+          parts=$(printf '%s' "$IN_PARTS" | tr -cd 'P0-9')
+          if [ -z "$parts" ]; then
+            case "$mode" in premium) parts=P ;; sade) parts=0123456789 ;; *) parts=P0123456789 ;; esac
+          fi
+          premium=false; case "$parts" in *P*) premium=true ;; esac
+          digits=$(printf '%s' "$parts" | tr -cd '0-9')
+          shards="[$(printf '%s' "$digits" | sed 's/./"&",/g; s/,$//')]"
+          base=$(printf '%s' "$IN_BASE" | tr -cd '0-9')
+          [ -z "$base" ] && base="${{ github.run_id }}"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "premium=$premium" >> "$GITHUB_OUTPUT"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "Rejim: $mode | hissələr: $parts | ilk run: $base | cəhd: ${IN_ATTEMPT:-0}"
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          others=0
+          for st in in_progress queued; do
+            n=$(gh api "repos/${{ github.repository }}/actions/workflows/nar.yml/runs?status=$st" \
+                --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length")
+            others=$((others + n))
+          done
+          if [ "$others" -gt 0 ]; then echo "Başqa run işləyir — gündəlik run keçildi."; echo "go=false" >> "$GITHUB_OUTPUT"
+          else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+
+  premium:
+    needs: plan
+    if: needs.plan.outputs.go == 'true' && needs.plan.outputs.premium == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout the private base (DB_REPO)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DB_REPO }}
+          token: ${{ secrets.DB_TOKEN }}
+      - name: Checkout the scripts (this repo)
+        uses: actions/checkout@v4
+        with:
+          path: bot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run scraper (priced levels)
+        env:
+          MODE: premium
+          GITHUB_TOKEN: ${{ secrets.DB_TOKEN }}
+          GITHUB_REPO: ${{ env.DB_REPO }}
+          GITHUB_BRANCH: main
+        run: python bot/Nar/nar.py
+
+  general:
+    needs: plan
+    if: needs.plan.outputs.go == 'true' && needs.plan.outputs.shards != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - name: Checkout the private base (DB_REPO)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DB_REPO }}
+          token: ${{ secrets.DB_TOKEN }}
+      - name: Checkout the scripts (this repo)
+        uses: actions/checkout@v4
+        with:
+          path: bot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore progress of this shard (only when continuing)
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: nar-state-${{ needs.plan.outputs.base }}-${{ matrix.shard }}
+          restore-keys: nar-state-${{ needs.plan.outputs.base }}-${{ matrix.shard }}-
+      - name: Run scraper (General, msisdn starts with ${{ matrix.shard }})
+        env:
+          MODE: sade
+          SHARD: ${{ matrix.shard }}
+          RESUME: 'true'
+          GITHUB_TOKEN: ${{ secrets.DB_TOKEN }}
+          GITHUB_REPO: ${{ env.DB_REPO }}
+          GITHUB_BRANCH: main
+        run: python bot/Nar/nar.py
+      - name: Save progress
+        if: always() && hashFiles('state/**') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: nar-state-${{ needs.plan.outputs.base }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  finish:
+    needs: [plan, premium, general]
+    if: ${{ !cancelled() && needs.plan.outputs.go == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start the unfinished parts again (6 hour limit or an error)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_ATTEMPT: ${{ github.event.inputs.attempt }}
+        run: |
+          jobs=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100" \
+                 --jq '.jobs[] | "\(.name)|\(.conclusion)"')
+          todo=""
+          while IFS='|' read -r name concl; do
+            case "$concl" in failure|timed_out) ;; *) continue ;; esac
+            case "$name" in
+              premium) todo="P$todo" ;;
+              "general ("*")") d="${name#general (}"; todo="$todo${d%)}" ;;
+            esac
+          done <<< "$jobs"
+          if [ -z "$todo" ]; then echo "Bütün hissələr bitdi."; exit 0; fi
+          prev=$(printf '%s' "$IN_ATTEMPT" | tr -cd '0-9'); next=$(( ${prev:-0} + 1 ))
+          if [ "$next" -gt "$MAX_ATTEMPTS" ]; then
+            echo "::error::$MAX_ATTEMPTS dəfə davam etdirildi, yenə bitmədi ($todo). Növbəti gündəlik run yenidən yoxlayacaq."
+            exit 1
+          fi
+          echo "Davam edilir: hissələr=$todo, cəhd=$next"
+          sleep 60
+          gh workflow run nar.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" \
+            -f mode="${{ needs.plan.outputs.mode }}" -f parts="$todo" \
+            -f base_run="${{ needs.plan.outputs.base }}" -f attempt="$next"
