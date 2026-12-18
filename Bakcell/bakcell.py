@@ -52,6 +52,12 @@ FULL = os.getenv("FULL", "false").strip().lower() == "true"
 FULL_REFRESH_DAYS = 28
 ROOT = "*" * 7
 ALWAYS_DEPTH = int(os.getenv("ALWAYS_DEPTH", "4"))  # nodes this shallow are always re-read (sale + new number can cancel out)
+# Rolling re-check: every run also re-reads a few whole branches even when their counts did not change
+# (a sold number and a new number cancel out in the count). Each 8-hour window re-reads 1/VERIFY_SLICES of
+# the space, so everything is re-read within VERIFY_SLICES / 3 days (42 -> 14 days) without a full rebuild.
+VERIFY_SLICES = max(1, int(os.getenv("VERIFY_SLICES", "42")))
+VERIFY_DEPTH = 3
+VERIFY_WINDOW = int(time.time() // (8 * 3600))
 DUP_FILE = "Dublikat.json"
 START = time.time()
 STATS = {"pages": 0, "fallback": 0}
@@ -273,7 +279,7 @@ def crawl(page, tpl, queue: list, sink, stats: dict, index: dict, purge: list, s
             index[p] = total
             depth = len(p.rstrip("*"))
             is_leaf = (total <= PAGE_SIZE and len(items) >= total) or depth >= NUMBER_LEN
-            if old is not None and old == total and (is_leaf or depth > ALWAYS_DEPTH):
+            if old is not None and old == total and (is_leaf or depth > ALWAYS_DEPTH) and not verify_now(p):
                 continue  # unchanged subtree
             if old is not None and old > PAGE_SIZE and (total <= PAGE_SIZE or depth >= NUMBER_LEN):
                 shrunk.append(p)  # was internal, now a leaf: forget old children
@@ -297,6 +303,14 @@ def crawl(page, tpl, queue: list, sink, stats: dict, index: dict, purge: list, s
         if checkpoint and n_batches % 25 == 0:
             checkpoint()
     return True
+
+
+def verify_now(pattern: str) -> bool:
+    """True when this branch is in the slice that is re-read in full during the current 8-hour window."""
+    head = pattern.rstrip("*")[:VERIFY_DEPTH]
+    if len(head) < VERIFY_DEPTH or not head.isdigit():
+        return False
+    return int(head) % VERIFY_SLICES == VERIFY_WINDOW % VERIFY_SLICES
 
 
 def drop_descendants(index: dict, shrunk: list) -> None:
@@ -525,15 +539,16 @@ def simple_dirs() -> dict:
     return found
 
 
-def read_existing_simple() -> dict:
-    """{price: set(int)} from the checked-out DB/Bakcell/Simple_<price> files."""
+def read_existing_simple(only: Optional[set] = None) -> dict:
+    """{price: set(int)} from the checked-out DB/Bakcell/Simple_<price> files (only numbers in `only`, if given)."""
     groups: dict = {}
     for price, folder in simple_dirs().items():
         for name in os.listdir(folder):
             if not SIMPLE_NAME.match(name):
                 continue
             with open(os.path.join(folder, name), encoding="utf-8") as f:
-                groups.setdefault(price, set()).update(num_to_int(x) for x in json.load(f))
+                nums = (num_to_int(x) for x in json.load(f))
+                groups.setdefault(price, set()).update(nums if only is None else (n for n in nums if n in only))
     return groups
 
 
@@ -648,7 +663,8 @@ def simple_by_price(simple: dict) -> dict:
 
 # ----------------------------------------------------------------- output -------
 def finalize(done: dict, prem_cats: list, groups: Optional[dict], out: Output) -> None:
-    """Writes DB/Bakcell/ files. groups=None -> only premium (early publish); the Simple_* folders are untouched."""
+    """Writes DB/Bakcell/ files. groups=None -> only premium (hourly run / early publish); the Simple_* folders are
+    untouched and only the stored Sadə numbers that are also premium are read, to keep the duplicate rules."""
     files: dict = {}
     dups = []
     if prem_cats:
@@ -659,7 +675,11 @@ def finalize(done: dict, prem_cats: list, groups: Optional[dict], out: Output) -
                 seen.setdefault(number, []).append((ENGLISH[cat], price))
                 if number not in best or price < best[number][0]:
                     best[number] = (price, ENGLISH[cat])
-        for price, nums in (groups or {}).items():
+        if groups is None:
+            known = read_existing_simple({num_to_int(n) for n in best})
+        else:
+            known = groups
+        for price, nums in known.items():
             for number in list(best):
                 if num_to_int(number) in nums:
                     seen[number].append(("Simple", price))

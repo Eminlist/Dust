@@ -1,8 +1,12 @@
 name: Nar Nömrə Skraper
 
+# The run title carries the mode, so a scheduled run is only skipped by an active run of the same kind.
+run-name: "Nar ${{ github.event.inputs.mode || (github.event.schedule == '12 * * * *' && 'premium' || 'sade') }}"
+
 on:
   schedule:
-    - cron: '0 0 * * *'    # hər gün 04:00 Bakı vaxtı (UTC+4): qiymətli səviyyələr + General
+    - cron: '12 * * * *'          # hər saat: qiymətli səviyyələr (premium)
+    - cron: '30 3,15 * * *'       # gündə 2 dəfə (07:30, 19:30 Bakı): adi nömrələr (General)
   workflow_dispatch:
     inputs:
       mode:
@@ -53,6 +57,7 @@ jobs:
           IN_PARTS: ${{ github.event.inputs.parts }}
           IN_BASE: ${{ github.event.inputs.base_run }}
           IN_ATTEMPT: ${{ github.event.inputs.attempt }}
+          SCHEDULE: ${{ github.event.schedule }}
           DB_TOKEN: ${{ secrets.DB_TOKEN }}
         run: |
           if [ -z "$DB_TOKEN" ]; then
@@ -60,7 +65,7 @@ jobs:
             exit 1
           fi
           mode=$(printf '%s' "$IN_MODE" | tr -cd 'a-z')
-          case "$mode" in premium|sade|all) ;; *) mode=all ;; esac
+          case "$mode" in premium|sade|all) ;; *) if [ "$SCHEDULE" = "12 * * * *" ]; then mode=premium; else mode=sade; fi ;; esac
           parts=$(printf '%s' "$IN_PARTS" | tr -cd 'P0-9')
           if [ -z "$parts" ]; then
             case "$mode" in premium) parts=P ;; sade) parts=0123456789 ;; *) parts=P0123456789 ;; esac
@@ -76,10 +81,11 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "Rejim: $mode | hissələr: $parts | ilk run: $base | cəhd: ${IN_ATTEMPT:-0}"
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$mode" = "premium" ]; then pat='^Nar premium$'; else pat='^Nar (sade|all)$'; fi
           others=0
           for st in in_progress queued; do
-            n=$(gh api "repos/${{ github.repository }}/actions/workflows/nar.yml/runs?status=$st" \
-                --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length")
+            n=$(gh api "repos/${{ github.repository }}/actions/workflows/nar.yml/runs?status=$st&per_page=100" \
+                --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }}) | select(.display_title | test(\"$pat\"))] | length")
             others=$((others + n))
           done
           if [ "$others" -gt 0 ]; then echo "Başqa run işləyir — gündəlik run keçildi."; echo "go=false" >> "$GITHUB_OUTPUT"
