@@ -2,7 +2,7 @@ name: Nar Nömrə Skraper
 
 on:
   schedule:
-    - cron: '0 0 * * *'    # hər gün 04:00 Bakı vaxtı (UTC+4): qiymətli səviyyələr; General yalnız bazar günü
+    - cron: '0 0 * * *'    # hər gün 04:00 Bakı vaxtı (UTC+4): qiymətli səviyyələr + General
   workflow_dispatch:
     inputs:
       mode:
@@ -61,8 +61,6 @@ jobs:
           fi
           mode=$(printf '%s' "$IN_MODE" | tr -cd 'a-z')
           case "$mode" in premium|sade|all) ;; *) mode=all ;; esac
-          # gündəlik (schedule) run: General yalnız bazar günü (UTC), qalan günlər yalnız qiymətli səviyyələr
-          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(date -u +%u)" != "7" ]; then mode=premium; fi
           parts=$(printf '%s' "$IN_PARTS" | tr -cd 'P0-9')
           if [ -z "$parts" ]; then
             case "$mode" in premium) parts=P ;; sade) parts=0123456789 ;; *) parts=P0123456789 ;; esac
