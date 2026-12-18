@@ -132,6 +132,7 @@ jobs:
         id: scrape
         env:
           MODE: ${{ needs.gate.outputs.mode }}
+          WORKERS: ${{ needs.gate.outputs.mode == 'premium' && '2' || '12' }}
           MIN_PRICE: ${{ github.event.inputs.min_price || '3' }}
           RESUME: ${{ github.event.inputs.resume }}
           FULL: ${{ github.event.inputs.full }}

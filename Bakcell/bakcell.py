@@ -39,7 +39,10 @@ SIMPLE_PRICE = 3
 MODE = os.getenv("MODE", "premium").strip().lower()
 RESUME = os.getenv("RESUME", "false").strip().lower() == "true"
 WORKERS = max(1, int(os.getenv("WORKERS", "12")))
-MAX_RUNTIME = int(os.getenv("MAX_RUNTIME_MIN", "330")) * 60
+# The hourly premium run may overlap a long Sadə crawl that already uses the site's whole request budget:
+# it then asks gently (few workers set in the workflow) and waits longer before giving up (30 s per try).
+FETCH_TRIES = 14 if MODE == "premium" else 5
+MAX_RUNTIME =int(os.getenv("MAX_RUNTIME_MIN", "330")) * 60
 CHECKPOINT_PAGES = 2000
 PUBLISH_INTERVAL = int(os.getenv("PUBLISH_MIN", "60")) * 60
 PAUSE_SEC = int(os.getenv("PAUSE_SEC", "60"))
@@ -242,12 +245,12 @@ def fetch_patterns(page, tpl, patterns: list) -> dict:
     for p in patterns:
         if res.get(p) is None:
             STATS["fallback"] += 1
-            for attempt in range(5):
+            for attempt in range(FETCH_TRIES):
                 try:
                     res[p] = fetch_pw(page, tpls[p], 0)
                     break
                 except RuntimeError:
-                    if attempt == 4:
+                    if attempt == FETCH_TRIES - 1:
                         raise
                     print(f"   {p} alınmadı, 30 san gözlənilir...", flush=True)
                     time.sleep(30)
