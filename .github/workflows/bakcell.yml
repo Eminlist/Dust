@@ -1,8 +1,12 @@
 name: Bakcell Nömrə Skraper
 
+# The run title carries the mode, so a scheduled run is only skipped by an active run of the same kind.
+run-name: "Bakcell ${{ github.event.inputs.mode || (github.event.schedule == '10 * * * *' && 'premium' || 'sade') }}"
+
 on:
   schedule:
-    - cron: '0 0 * * *'   # hər gün 04:00 Bakı vaxtı (UTC+4)
+    - cron: '10 * * * *'          # hər saat: qiymətli nömrələr (premium)
+    - cron: '30 0,8,16 * * *'     # gündə 3 dəfə (04:30, 12:30, 20:30 Bakı): adi (Sadə) nömrələr
   workflow_dispatch:
     inputs:
       mode:
@@ -43,22 +47,32 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       go: ${{ steps.check.outputs.go }}
+      mode: ${{ steps.check.outputs.mode }}
     steps:
-      - name: Skip a scheduled run while another run is active
+      - name: Pick the mode and skip a scheduled run while another run of the same kind is active
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
           DB_TOKEN: ${{ secrets.DB_TOKEN }}
+          IN_MODE: ${{ github.event.inputs.mode }}
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
           if [ -z "$DB_TOKEN" ]; then
             echo "::error::DB_TOKEN açarı yoxdur. Dust → Settings → Secrets and variables → Actions → New repository secret (Name: DB_TOKEN)."
             exit 1
           fi
+          mode=$(printf '%s' "$IN_MODE" | tr -cd 'a-z')
+          if [ -z "$mode" ]; then
+            if [ "$SCHEDULE" = "10 * * * *" ]; then mode=premium; else mode=sade; fi
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Rejim: $mode"
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$mode" = "premium" ]; then pat='^Bakcell premium$'; else pat='^Bakcell (sade|all)$'; fi
           others=0
           for st in in_progress queued; do
-            n=$(gh api "repos/${{ github.repository }}/actions/workflows/bakcell.yml/runs?status=$st" \
-                --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length")
+            n=$(gh api "repos/${{ github.repository }}/actions/workflows/bakcell.yml/runs?status=$st&per_page=100" \
+                --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }}) | select(.display_title | test(\"$pat\"))] | length")
             others=$((others + n))
           done
           if [ "$others" -gt 0 ]; then echo "Başqa run işləyir — gündəlik run keçildi."; echo "go=false" >> "$GITHUB_OUTPUT"
@@ -111,13 +125,13 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: state
-          key: scrape-state-${{ github.event.inputs.mode || 'all' }}-${{ github.event.inputs.min_price || '3' }}-none
-          restore-keys: scrape-state-${{ github.event.inputs.mode || 'all' }}-${{ github.event.inputs.min_price || '3' }}-
+          key: scrape-state-${{ needs.gate.outputs.mode }}-${{ github.event.inputs.min_price || '3' }}-none
+          restore-keys: scrape-state-${{ needs.gate.outputs.mode }}-${{ github.event.inputs.min_price || '3' }}-
 
       - name: Run scraper
         id: scrape
         env:
-          MODE: ${{ github.event.inputs.mode || 'all' }}
+          MODE: ${{ needs.gate.outputs.mode }}
           MIN_PRICE: ${{ github.event.inputs.min_price || '3' }}
           RESUME: ${{ github.event.inputs.resume }}
           FULL: ${{ github.event.inputs.full }}
@@ -132,7 +146,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: state
-          key: scrape-state-${{ github.event.inputs.mode || 'all' }}-${{ github.event.inputs.min_price || '3' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: scrape-state-${{ needs.gate.outputs.mode }}-${{ github.event.inputs.min_price || '3' }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Restart to continue (6 hour limit)
         if: steps.scrape.outputs.incomplete == 'true'
@@ -140,7 +154,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh workflow run bakcell.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" \
-            -f mode="${{ github.event.inputs.mode || 'all' }}" \
+            -f mode="${{ needs.gate.outputs.mode }}" \
             -f min_price="${{ github.event.inputs.min_price || '3' }}" \
             -f resume=true
 
@@ -152,7 +166,7 @@ jobs:
       - name: Continue after an error (saved progress is kept)
         env:
           GH_TOKEN: ${{ github.token }}
-          IN_MODE: ${{ github.event.inputs.mode || 'all' }}
+          IN_MODE: ${{ needs.gate.outputs.mode }}
           IN_MIN: ${{ github.event.inputs.min_price || '3' }}
           IN_ATTEMPT: ${{ github.event.inputs.attempt }}
         run: |

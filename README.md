@@ -12,7 +12,7 @@ Bu açıq repoda yalnız skriptlər işləyir (GitHub Actions açıq repoda puls
 | `Bakcell/` | Bakcell | `Bakcell/bakcell.py` | `DB/Bakcell/` |
 | `Nar/` | Nar | `Nar/nar.py` | `DB/Nar/` |
 
-Nömrələr yalnız `DB/` qovluğundadır. Hər ikisi hər gün Bakı vaxtı ilə **04:00**-da özü başlayır (cron `0 0 * * *`).
+Nömrələr yalnız `DB/` qovluğundadır. Hamısı özü başlayır (Bakı vaxtı): **qiymətli (premium) nömrələr hər saat** (Bakcell `:10`, Nar `:12`), **Bakcell adi nömrələr gündə 3 dəfə** (04:30, 12:30, 20:30), **Nar adi nömrələr gündə 2 dəfə** (07:30, 19:30). Premium run-lar bir neçə dəqiqə çəkir və adi run-ların üstünə düşsə də bir-birini saxlamır.
 
 **Özü davam edir:** GitHub-un 6 saatlıq iş limitinə yaxınlaşanda və ya xəta çıxanda irəliləyiş saxlanılır və workflow özünü qaldığı yerdən yenidən başladır (Bakcell: xətadan sonra 5 dəfəyə qədər, Nar: 12 dəfəyə qədər). Run-u əl ilə **Cancel** etsən, davam etmir. Əl ilə birlikdə başlatmaq üçün **Actions → Bakcell + Nar birlikdə**. Azercell üçün rəsmi açıq nömrə siyahısı tapılmadı, hələ yoxdur.
 
@@ -26,7 +26,7 @@ Nömrələr yalnız `DB/` qovluğundadır. Hər ikisi hər gün Bakı vaxtı il�
 - Qiymətli səviyyələr təxminən 1 dəqiqə çəkir. General təxminən 13 milyon nömrədir: 10 hissəyə (nömrənin ilk rəqəmi) bölünüb, hər biri ayrı runner-də (eyni anda 3), bütün run təxminən 4-6 saat.
 - Sayt say vermir, ona görə satılan nömrəni tapmaq üçün hər gün bütün General nömrələrinə baxılır.
 - General irəliləyişi hər 10 dəqiqədən bir saxlanılır; limitdə və ya xətada yalnız bitməyən hissələr davam etdirilir. Saytda heç nömrəsi olmayan hissə (məs. 0, 1) xəta sayılmır.
-- Actions → **Nar Nömrə Skraper** → Run workflow: `premium`, `sade` (General) və ya `all`. Gündəlik 04:00 `all`. «Daxili» sahələri boş saxla.
+- Actions → **Nar Nömrə Skraper** → Run workflow: `premium`, `sade` (General) və ya `all`. Avtomatik: hər saat `premium`, gündə 2 dəfə `sade`. «Daxili» sahələri boş saxla.
 
 ## Bakcell
 
@@ -50,11 +50,11 @@ MIN_PRICE=3 MODE=all python Bakcell/bakcell.py
 
 ## Gündəlik yeniləmə
 
-Workflow hər gün 04:00 (Bakı) avtomatik işləyir (`mode=all`, `min_price=3`). Başqa run işləyirsə, gündəlik run keçilir.
+Workflow avtomatik işləyir: hər saat `premium`, gündə 3 dəfə `sade` (`min_price=3`). Eyni növlü başqa run işləyirsə, yeni avtomatik run keçilir (premium run adi run-ı gözləmir).
 
 - **Premium:** hər dəfə tam yenidən çəkilir (bir neçə dəqiqə).
 - **Sadə:** ilk dəfə tam yığılır (təxminən 30-40 saat, 6 saatlıq hissələrlə avtomatik davam edir). Sonra hər gün **artımlı** işləyir: `Bakcell/data/sade_index.json.gz` hər prefiksin nömrə sayını saxlayır, yalnız sayı dəyişən hissələr yenidən çəkilir. Satılan nömrə siyahıdan silinir, yeni nömrə əlavə olunur.
-- İlk 4 səviyyə (prefiks) hər dəfə yoxlanır (satış və yeni nömrə bir-birini ləğv edə bilər). Hələ də qaçan nadir hallar üçün 28 gündən bir avtomatik tam yoxlama edilir. İstəsən Actions-da `full=true` seç.
+- İlk 4 səviyyə (prefiks) hər dəfə yoxlanır (satış və yeni nömrə bir-birini ləğv edə bilər). Qaçan hallar üçün hər run bütün nömrə sahəsinin 1/42 hissəsini say dəyişməsə də tam yenidən oxuyur (hər 8 saatlıq pəncərədə başqa hissə), beləliklə hər şey təxminən 14 gündə tam yoxlanır. Üstəlik 28 gündən bir avtomatik tam yoxlama qalır. İstəsən Actions-da `full=true` seç.
 - Sayt dəqiqədə təxminən 9 sorğudan çox buraxmır (bir neçə runner da kömək etmir), ona görə tam yoxlama uzun çəkir.
 
 ## Nəticə formatı
