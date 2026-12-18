@@ -12,7 +12,7 @@ Bu açıq repoda yalnız skriptlər işləyir (GitHub Actions açıq repoda puls
 | `Bakcell/` | Bakcell | `Bakcell/bakcell.py` | `DB/Bakcell/` |
 | `Nar/` | Nar | `Nar/nar.py` | `DB/Nar/` |
 
-Nömrələr yalnız `DB/` qovluğundadır. Hər ikisi hər gün Bakı vaxtı ilə **04:00**-da özü başlayır (cron `0 0 * * *`).
+Nömrələr yalnız `DB/` qovluğundadır. Hər ikisi hər gün Bakı vaxtı ilə **04:00**-da özü başlayır (cron `0 0 * * *`). Nar-da gündəlik run yalnız qiymətli nömrələri yoxlayır; adi (General) nömrələr yalnız **bazar günü** yoxlanır.
 
 **Özü davam edir:** GitHub-un 6 saatlıq iş limitinə yaxınlaşanda və ya xəta çıxanda irəliləyiş saxlanılır və workflow özünü qaldığı yerdən yenidən başladır (Bakcell: xətadan sonra 5 dəfəyə qədər, Nar: 12 dəfəyə qədər). Run-u əl ilə **Cancel** etsən, davam etmir. Əl ilə birlikdə başlatmaq üçün **Actions → Bakcell + Nar birlikdə**. Azercell üçün rəsmi açıq nömrə siyahısı tapılmadı, hələ yoxdur.
 
@@ -24,9 +24,9 @@ Nömrələr yalnız `DB/` qovluğundadır. Hər ikisi hər gün Bakı vaxtı il�
 - API-nın səhifələməsi nömrələri təkrarlayır və buraxır, ona görə skript Bakcell kimi prefiks üzrə bölür (`3******` → `33*****` ...), hər hissədə 50-dən az nömrə qalana qədər.
 - Yoxlamalar: hər element öz maskasına və səviyyəsinə uyğun olmalıdır; qiymətli səviyyələr iki dəfə yığılıb müqayisə olunur; General müstəqil wildcard maskalarla çarpaz yoxlanır; siyahı 50%+ azalsa və ya hər hansı yoxlama keçməsə heç nə yazılmır, köhnə fayllar qalır.
 - Qiymətli səviyyələr təxminən 1 dəqiqə çəkir. General təxminən 13 milyon nömrədir: 10 hissəyə (nömrənin ilk rəqəmi) bölünüb, hər biri ayrı runner-də (eyni anda 3), bütün run təxminən 4-6 saat.
-- Sayt say vermir, ona görə satılan nömrəni tapmaq üçün hər gün bütün General nömrələrinə baxılır.
+- Sayt say vermir, ona görə satılan nömrəni tapmaq üçün bütün General nömrələrinə hər **bazar günü** (həftədə 1 dəfə) baxılır.
 - General irəliləyişi hər 10 dəqiqədən bir saxlanılır; limitdə və ya xətada yalnız bitməyən hissələr davam etdirilir. Saytda heç nömrəsi olmayan hissə (məs. 0, 1) xəta sayılmır.
-- Actions → **Nar Nömrə Skraper** → Run workflow: `premium`, `sade` (General) və ya `all`. Gündəlik 04:00 `all`. «Daxili» sahələri boş saxla.
+- Actions → **Nar Nömrə Skraper** → Run workflow: `premium`, `sade` (General) və ya `all`. Gündəlik 04:00 `premium`, bazar günü `all`. «Daxili» sahələri boş saxla.
 
 ## Bakcell
 
