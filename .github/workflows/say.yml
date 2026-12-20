@@ -1,8 +1,9 @@
+
 name: Nömrə sayı
 
 on:
   schedule:
-    - cron: '*/30 * * * *'   # hər 30 dəqiqədən bir
+    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -39,6 +40,7 @@ jobs:
         with:
           repository: ${{ env.DB_REPO }}
           token: ${{ secrets.DB_TOKEN }}
+          ref: main
           path: db
           sparse-checkout: DB
           fetch-depth: 1
