@@ -1,4 +1,4 @@
-name: Delete old runs (all repos)
+name: Delete old runs
 
 on:
   schedule:
@@ -15,32 +15,29 @@ on:
           - all_completed
 
 permissions:
-  contents: read
+  actions: write
 
 jobs:
   clean:
     runs-on: ubuntu-latest
     steps:
-      - name: Delete old runs across all repos
+      - name: Delete selected workflow runs
         env:
-          GH_TOKEN: ${{ secrets.PAT }}          # repo + actions scope olan Personal Access Token
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CURRENT: ${{ github.run_id }}
           DELETE_MODE: ${{ github.event.inputs.delete_mode || 'success_only' }}
         run: |
-          # Bütün (public + private) repoları götür
-          gh api --paginate user/repos --jq '.[].full_name' | while read -r REPO; do
-            echo "=== $REPO ==="
-            
-            # Həmin repodakı completed run-ları sil
-            gh api --paginate "repos/$REPO/actions/runs?per_page=100" \
-              --jq '.workflow_runs[] | select(.status == "completed") | [.id, .conclusion] | @tsv' \
-              | while IFS=$'\t' read -r id conclusion; do
-                  [ -z "$id" ] && continue
-                  
-                  if [ "$DELETE_MODE" = "all_completed" ] || [ "$conclusion" = "success" ]; then
-                    gh api -X DELETE "repos/$REPO/actions/runs/$id" \
-                      && echo "Deleted: $id ($conclusion)"
-                  else
-                    echo "Kept: $id ($conclusion)"
-                  fi
-                done
-          done
+          gh api --paginate "repos/$REPO/actions/runs?per_page=100" \
+            --jq '.workflow_runs[] | select(.status == "completed") | [.id, .conclusion] | @tsv' \
+            | while IFS=$'\t' read -r id conclusion; do
+                [ -z "$id" ] && continue
+                [ "$id" = "$CURRENT" ] && continue
+
+                if [ "$DELETE_MODE" = "all_completed" ] || [ "$conclusion" = "success" ]; then
+                  gh api -X DELETE "repos/$REPO/actions/runs/$id" \
+                    && echo "Deleted: $id ($conclusion)"
+                else
+                  echo "Kept: $id ($conclusion)"
+                fi
+              done
