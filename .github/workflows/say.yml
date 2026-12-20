@@ -1,0 +1,117 @@
+name: Nömrə sayı
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'   # hər 30 dəqiqədən bir
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: say
+  cancel-in-progress: false
+
+env:
+  DB_REPO: Eminlist/Nomrem
+
+jobs:
+  say:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Açar yoxlanışı
+        env:
+          DB_TOKEN: ${{ secrets.DB_TOKEN }}
+        run: |
+          if [ -z "$DB_TOKEN" ]; then
+            echo "::error::DB_TOKEN açarı yoxdur."
+            exit 1
+          fi
+
+      - name: Dust (bu repo)
+        uses: actions/checkout@v4
+        with:
+          path: dust
+
+      - name: Nomrem (gizli baza, yalnız DB qovluğu)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DB_REPO }}
+          token: ${{ secrets.DB_TOKEN }}
+          path: db
+          sparse-checkout: DB
+          fetch-depth: 1
+
+      - name: Say və README
+        run: |
+          python3 - <<'EOF'
+          import json, os, re, sys, datetime
+          from zoneinfo import ZoneInfo
+
+          def cv(d):
+              if isinstance(d, list):
+                  return len(d)
+              if isinstance(d, dict):
+                  ls = [v for v in d.values() if isinstance(v, list)]
+                  return sum(len(v) for v in ls) if ls else len(d)
+              return 0
+
+          res = {}
+          for name in ("Bakcell", "Nar"):
+              base = os.path.join("db", "DB", name)
+              if not os.path.isdir(base):
+                  print("Qovluq tapilmadi: " + base)
+                  sys.exit(1)
+              t = 0
+              f = 0
+              for root, _, fs in os.walk(base):
+                  for fn in fs:
+                      if not fn.lower().endswith(".json"):
+                          continue
+                      if fn.lower().startswith("dublikat"):
+                          continue
+                      with open(os.path.join(root, fn), encoding="utf-8") as fh:
+                          t += cv(json.load(fh))
+                      f += 1
+              res[name] = (t, f)
+
+          def fmt(n):
+              return "{:,}".format(n).replace(",", " ")
+
+          total = res["Bakcell"][0] + res["Nar"][0]
+          now = datetime.datetime.now(ZoneInfo("Asia/Baku")).strftime("%d.%m.%Y %H:%M")
+          block = (
+              "<!--SAY-->\n"
+              "## Nömrə sayı (gizli bazada)\n\n"
+              "| Operator | Nömrə | Fayl |\n|---|---|---|\n"
+              "| Bakcell | " + fmt(res["Bakcell"][0]) + " | " + str(res["Bakcell"][1]) + " |\n"
+              "| Nar | " + fmt(res["Nar"][0]) + " | " + str(res["Nar"][1]) + " |\n\n"
+              "**CƏMİ: " + fmt(total) + "**\n\n"
+              "Yenilənib: " + now + " (Bakı vaxtı)\n"
+              "<!--/SAY-->\n"
+          )
+          print(block)
+
+          p = os.path.join("dust", "README.md")
+          s = open(p, encoding="utf-8").read()
+          if "<!--SAY-->" in s:
+              s = re.sub(r"<!--SAY-->.*?<!--/SAY-->\n?", lambda m: block, s, flags=re.S)
+          else:
+              s = block + "\n" + s
+          open(p, "w", encoding="utf-8").write(s)
+          EOF
+
+      - name: README-ni saxla
+        run: |
+          cd dust
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          if git diff --cached --quiet; then
+            echo "Dəyişiklik yoxdur."
+          else
+            git commit -m "Nomre sayi yenilendi"
+            git pull --rebase
+            git push
+          fi
