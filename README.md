@@ -1,3 +1,16 @@
+<!--SAY-->
+## Nömrə sayı (gizli bazada)
+
+| Operator | Nömrə | Fayl |
+|---|---|---|
+| Bakcell | 6 922 623 | 170 |
+| Nar | 3 675 087 | 114 |
+
+**CƏMİ: 10 597 710**
+
+Yenilənib: 20.12.2026 15:40 (Bakı vaxtı)
+<!--/SAY-->
+
 # Dust — nömrə bazası skriptləri
 
 Bu açıq repoda yalnız skriptlər işləyir (GitHub Actions açıq repoda pulsuzdur). Nömrələrin özü **gizli** `Eminlist/Nomrem` reposunun `DB/` qovluğuna yazılır, burada heç bir nömrə saxlanmır.
