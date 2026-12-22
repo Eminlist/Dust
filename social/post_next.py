@@ -1,7 +1,7 @@
 """Pick the next two unposted numbers, build the image and caption.
 
 Writes out/<stamp>.jpg and out/<stamp>.txt and prints KEY=VALUE lines for the workflow.
-MODE env: day | night (default: by Baku hour, 11:00 -> day, 19:00 -> night).
+MODE env: day | video | night (default: by Baku hour; video is the 14:00 Reel).
 """
 import datetime as dt
 import os
@@ -49,7 +49,7 @@ def main():
     now = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4)
     mode = os.environ.get("MODE") or ("day" if now.hour < 15 else "night")
     # one post per slot: a run before the slot hour belongs to the previous day (late schedule)
-    slot = f"{(now - dt.timedelta(hours=11 if mode == 'day' else 19)).date()} {mode}"
+    slot = f"{(now - dt.timedelta(hours={'day': 11, 'video': 14}.get(mode, 19))).date()} {mode}"
     with open(P("posted.txt"), encoding="utf-8") as h:
         if f"# slot {slot}" in h.read():
             print("SKIP=1")
@@ -62,8 +62,10 @@ def main():
     pair = queue[:2]
     stamp = now.strftime("%Y%m%d-%H%M") + "-" + mode
     os.makedirs(P("out"), exist_ok=True)
-    img = P(f"out/{stamp}.jpg")
-    subprocess.run([sys.executable, P("make_post.py"), mode, pair[0], pair[1], img], check=True, stdout=subprocess.DEVNULL)
+    ext = "mp4" if mode == "video" else "jpg"
+    img = P(f"out/{stamp}.{ext}")
+    maker = [P("make_video.py")] if mode == "video" else [P("make_post.py"), mode]
+    subprocess.run([sys.executable, *maker, pair[0], pair[1], img], check=True, stdout=subprocess.DEVNULL)
 
     rnd = random.Random(stamp)
     lines = [rnd.choice(TITLES), ""]
@@ -83,7 +85,7 @@ def main():
     cap = P(f"out/{stamp}.txt")
     with open(cap, "w", encoding="utf-8") as h:
         h.write("\n".join(lines) + "\n")
-    print(f"IMG=social/out/{stamp}.jpg")
+    print(f"IMG=social/out/{stamp}.{ext}")
     print(f"CAP=social/out/{stamp}.txt")
     print("PAIR=" + ",".join(i.split("|")[0] for i in pair))
     print(f"SLOT={slot}")
