@@ -36,6 +36,7 @@ TAGS_MAIN = ["#premiumnömrə", "#gözəlnömrə", "#vipnömrə", "#nömrəsatı
              "#premiumnomre", "#gozelnomre", "#vipnomre", "#nomresatisi", "#seçilmişnömrə"]
 TAGS_REGION = ["#bakı", "#baku", "#sumqayıt", "#gəncə", "#xırdalan", "#mingəçevir", "#lənkəran",
                "#şəki", "#şirvan", "#quba", "#azərbaycan", "#azerbaijan"]
+TAGS_ALWAYS = ["#telefontəmiri", "#bakı", "#azərbaycan", "#protechtor"]
 TAGS_SEASON = ["#yeniil2027", "#bayramtəklifi", "#yeniil"]
 OPS = {"055": "Bakcell", "099": "Bakcell", "070": "Nar", "077": "Nar"}
 
@@ -78,7 +79,7 @@ def main():
     lines += ["", rnd.choice(CALLS), "",
               "📲 WhatsApp: +994 55 311 55 44",
               "✉️ Ətraflı məlumat üçün Direct-ə yazın", ""]
-    tags = rnd.sample(TAGS_MAIN, 6) + ["#" + o for o in sorted(ops) if o]
+    tags = TAGS_ALWAYS + rnd.sample(TAGS_MAIN, 6) + ["#" + o for o in sorted(ops) if o]
     tags += sorted({"#0" + i.split("|")[0][1:3] for i in pair})
     tags += ["#bakı"] + rnd.sample([t for t in TAGS_REGION if t != "#bakı"], 5) + rnd.sample(TAGS_SEASON, 2)
     lines.append(" ".join(dict.fromkeys(tags)))
