@@ -3,15 +3,16 @@ name: Instagram nömrə paylaşımı
 on:
   schedule:
     - cron: "0 7 * * *"    # 11:00 Baku (white)
+    - cron: "0 10 * * *"   # 14:00 Baku (video Reel)
     - cron: "0 15 * * *"   # 19:00 Baku (black)
   workflow_dispatch:
     inputs:
       mode:
-        description: "day (ağ) or night (qara)"
+        description: "day (ağ), video (14:00 Reels) or night (qara)"
         required: true
         default: night
         type: choice
-        options: [day, night]
+        options: [day, video, night]
 
 permissions:
   contents: write
@@ -34,11 +35,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q pillow opencv-python-headless numpy
+      - name: Install ffmpeg
+        run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -yq ffmpeg)
 
       - name: Build image and caption
         id: build
         env:
-          MODE: ${{ inputs.mode || (github.event.schedule == '0 7 * * *' && 'day' || 'night') }}
+          MODE: ${{ inputs.mode || (github.event.schedule == '0 7 * * *' && 'day' || github.event.schedule == '0 10 * * *' && 'video' || 'night') }}
         run: |
           python social/post_next.py | tee /tmp/out.txt
           grep -E '^(IMG|CAP|PAIR|SLOT|SKIP|EMPTY)=' /tmp/out.txt >> "$GITHUB_OUTPUT"
@@ -53,7 +56,9 @@ jobs:
         run: |
           git config user.name Eminlist
           git config user.email 152479686+Eminlist@users.noreply.github.com
-          git add "${{ steps.build.outputs.IMG }}" "${{ steps.build.outputs.CAP }}"
+          git add "${{ steps.build.outputs.CAP }}"
+          # the video is uploaded straight to Instagram, only pictures live in the repo
+          case "${{ steps.build.outputs.IMG }}" in *.jpg) git add "${{ steps.build.outputs.IMG }}";; esac
           git commit -qm "social: post image ${{ steps.build.outputs.IMG }}"
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep 5; done
           echo "SHA=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -74,6 +79,16 @@ jobs:
         run: |
           URL="https://raw.githubusercontent.com/${{ github.repository }}/${{ steps.img.outputs.SHA }}/${{ steps.build.outputs.IMG }}"
           for i in $(seq 1 12); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL")" = 200 ] && break; sleep 5; done
+          FILE="${{ steps.build.outputs.IMG }}"
+          if [[ "$FILE" == *.mp4 ]]; then
+            res=$(curl -s -X POST "$G/$IG/media" --data-urlencode "media_type=REELS" --data-urlencode "upload_type=resumable" \
+              --data-urlencode "caption@${{ steps.build.outputs.CAP }}" --data-urlencode "access_token=$TOKEN")
+            CID=$(echo "$res" | jq -r '.id // empty')
+            [ -z "$CID" ] && { echo "$res" | jq '.error | {message, code, error_subcode}'; exit 1; }
+            up=$(curl -s -X POST "https://rupload.facebook.com/ig-api-upload/v21.0/$CID" -H "Authorization: OAuth $TOKEN" \
+              -H "offset: 0" -H "file_size: $(stat -c %s "$FILE")" --data-binary "@$FILE")
+            echo "$up" | jq -e '.success == true' >/dev/null || { echo "$up"; exit 1; }
+          else
           extra=(); [ -n "$LOC" ] && extra=(--data-urlencode "location_id=$LOC")
           res=$(curl -s -X POST "$G/$IG/media" "${extra[@]}" \
             --data-urlencode "image_url=$URL" \
@@ -86,7 +101,8 @@ jobs:
           fi
           CID=$(echo "$res" | jq -r '.id // empty')
           [ -z "$CID" ] && { echo "$res" | jq '.error | {message, code, error_subcode}'; exit 1; }
-          for i in $(seq 1 24); do
+          fi
+          for i in $(seq 1 60); do
             st=$(curl -s "$G/$CID?fields=status_code&access_token=$TOKEN" | jq -r .status_code)
             echo "status: $st"; [ "$st" = FINISHED ] && break; [ "$st" = ERROR ] && exit 1; sleep 5
           done
