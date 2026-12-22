@@ -46,14 +46,20 @@ def read(f):
 
 
 def main():
+    now = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4)
+    mode = os.environ.get("MODE") or ("day" if now.hour < 15 else "night")
+    # one post per slot: a run before the slot hour belongs to the previous day (late schedule)
+    slot = f"{(now - dt.timedelta(hours=11 if mode == 'day' else 19)).date()} {mode}"
+    with open(P("posted.txt"), encoding="utf-8") as h:
+        if f"# slot {slot}" in h.read():
+            print("SKIP=1")
+            return
     posted = set(read("posted.txt"))
     queue = [l for l in read("numbers.txt") if l.split("|")[0] not in posted]
     if len(queue) < 2:
         print("EMPTY=1")
         return
     pair = queue[:2]
-    now = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4)
-    mode = os.environ.get("MODE") or ("day" if now.hour < 15 else "night")
     stamp = now.strftime("%Y%m%d-%H%M") + "-" + mode
     os.makedirs(P("out"), exist_ok=True)
     img = P(f"out/{stamp}.jpg")
@@ -80,6 +86,7 @@ def main():
     print(f"IMG=social/out/{stamp}.jpg")
     print(f"CAP=social/out/{stamp}.txt")
     print("PAIR=" + ",".join(i.split("|")[0] for i in pair))
+    print(f"SLOT={slot}")
 
 
 if __name__ == "__main__":
