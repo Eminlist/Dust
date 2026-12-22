@@ -117,6 +117,10 @@ jobs:
         run: |
           echo "${{ steps.build.outputs.PAIR }}" | tr ',' '\n' >> social/posted.txt
           echo "# slot ${{ steps.build.outputs.SLOT }}" >> social/posted.txt
-          git add social/posted.txt
+          # drop the posted numbers from the queue file
+          echo "${{ steps.build.outputs.PAIR }}" | tr ',' '\n' | sed 's/$/|/' > /tmp/done.txt
+          grep -vFf /tmp/done.txt social/numbers.txt > /tmp/numbers.txt || true
+          cp /tmp/numbers.txt social/numbers.txt
+          git add social/posted.txt social/numbers.txt
           git commit -qm "social: mark posted ${{ steps.build.outputs.PAIR }}"
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep 5; done
