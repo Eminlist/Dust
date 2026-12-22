@@ -28,6 +28,8 @@ jobs:
       G: https://graph.facebook.com/v21.0
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main  # a queued run must see the previous run's posted.txt
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -39,7 +41,7 @@ jobs:
           MODE: ${{ inputs.mode || (github.event.schedule == '0 7 * * *' && 'day' || 'night') }}
         run: |
           python social/post_next.py | tee /tmp/out.txt
-          grep -E '^(IMG|CAP|PAIR|EMPTY)=' /tmp/out.txt >> "$GITHUB_OUTPUT"
+          grep -E '^(IMG|CAP|PAIR|SLOT|SKIP|EMPTY)=' /tmp/out.txt >> "$GITHUB_OUTPUT"
 
       - name: Queue empty
         if: steps.build.outputs.EMPTY == '1'
@@ -98,6 +100,7 @@ jobs:
         if: steps.build.outputs.IMG != ''
         run: |
           echo "${{ steps.build.outputs.PAIR }}" | tr ',' '\n' >> social/posted.txt
+          echo "# slot ${{ steps.build.outputs.SLOT }}" >> social/posted.txt
           git add social/posted.txt
           git commit -qm "social: mark posted ${{ steps.build.outputs.PAIR }}"
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep 5; done
