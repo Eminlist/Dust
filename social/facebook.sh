@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish a picture to the Facebook Page: facebook.sh IMAGE CAPTION_FILE
+# Publish a picture or .mp4 video to the Facebook Page: facebook.sh FILE CAPTION_FILE
 # Needs FB_TOKEN (Page access token) and FB_PAGE_ID.
 set -euo pipefail
 G=https://graph.facebook.com/v21.0
@@ -15,7 +15,11 @@ echo "Səhifə: $(echo "$me" | jq -r .name)"
 exp=$(curl -s -G "$G/debug_token" --data-urlencode "input_token=$FB_TOKEN" --data-urlencode "access_token=$FB_TOKEN" | jq -r '.data.expires_at // "?"')
 case "$exp" in 0) echo "Token müddətsizdir";; '?') echo "Token müddəti oxunmadı";; *) echo "::warning::Token bitir: $(date -u -d "@$exp" +%F)";; esac
 
-res=$(curl -s -X POST "$G/$FB_PAGE_ID/photos" -F "source=@$FILE" -F "message=<$CAP" --form-string "access_token=$FB_TOKEN")
+if [[ "$FILE" == *.mp4 ]]; then
+  res=$(curl -s -X POST "https://graph-video.facebook.com/v21.0/$FB_PAGE_ID/videos" -F "source=@$FILE" -F "description=<$CAP" --form-string "access_token=$FB_TOKEN")
+else
+  res=$(curl -s -X POST "$G/$FB_PAGE_ID/photos" -F "source=@$FILE" -F "message=<$CAP" --form-string "access_token=$FB_TOKEN")
+fi
 post=$(echo "$res" | jq -r '.post_id // .id // empty')
 [ -n "$post" ] || fail "Facebook postu alınmadı" "$res"
 echo "Paylaşıldı: https://www.facebook.com/$post"
