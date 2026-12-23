@@ -109,6 +109,7 @@ jobs:
           pub=$(curl -s -X POST "$G/$IG/media_publish" --data-urlencode "creation_id=$CID" --data-urlencode "access_token=$TOKEN")
           PID=$(echo "$pub" | jq -r '.id // empty')
           [ -z "$PID" ] && { echo "$pub" | jq '.error | {message, code}'; exit 1; }
+          echo "PID=$PID" >> "$GITHUB_ENV"
           link=$(curl -s "$G/$PID?fields=permalink&access_token=$TOKEN" | jq -r .permalink)
           echo "Paylaşıldı: $link"; echo "### Paylaşıldı: $link" >> $GITHUB_STEP_SUMMARY
 
@@ -132,3 +133,18 @@ jobs:
           FB_TOKEN: ${{ secrets.FB_TOKEN }}
           FB_PAGE_ID: "103789198273261"
         run: bash social/facebook.sh "${{ steps.build.outputs.IMG }}" "${{ steps.build.outputs.CAP }}"
+
+      # runs even if Facebook failed, but only after the Instagram post went out
+      - name: Publish to Threads
+        if: ${{ !cancelled() && steps.build.outputs.IMG != '' && env.PID != '' }}
+        env:
+          THREADS_TOKEN: ${{ secrets.THREADS_TOKEN }}
+        run: |
+          FILE="${{ steps.build.outputs.IMG }}"
+          if [[ "$FILE" == *.mp4 ]]; then
+            # Threads needs a public link and the video is not in the repo: use Instagram's own link
+            TYPE=VIDEO; URL=$(curl -s "$G/$PID?fields=media_url&access_token=$TOKEN" | jq -r '.media_url // empty')
+          else
+            TYPE=IMAGE; URL="https://raw.githubusercontent.com/${{ github.repository }}/${{ steps.img.outputs.SHA }}/$FILE"
+          fi
+          bash social/threads.sh "$TYPE" "$URL" "${{ steps.build.outputs.CAP }}"

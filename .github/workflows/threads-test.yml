@@ -1,0 +1,19 @@
+name: Threads test postu
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    env:
+      THREADS_TOKEN: ${{ secrets.THREADS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Post the latest picture to Threads
+        run: |
+          IMG=$(ls social/out/*.jpg | sort | tail -1)
+          bash social/threads.sh IMAGE "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/$IMG" "${IMG%.jpg}.txt"
