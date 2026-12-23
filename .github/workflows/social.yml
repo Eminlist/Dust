@@ -124,3 +124,11 @@ jobs:
           git add social/posted.txt social/numbers.txt
           git commit -qm "social: mark posted ${{ steps.build.outputs.PAIR }}"
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break; sleep 5; done
+
+      # last on purpose: a Facebook error must not affect the Instagram post or the queue
+      - name: Publish to Facebook
+        if: steps.build.outputs.IMG != ''
+        env:
+          FB_TOKEN: ${{ secrets.FB_TOKEN }}
+          FB_PAGE_ID: "103789198273261"
+        run: bash social/facebook.sh "${{ steps.build.outputs.IMG }}" "${{ steps.build.outputs.CAP }}"
