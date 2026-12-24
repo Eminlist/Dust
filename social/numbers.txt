@@ -1,6 +1,4 @@
 # Queue: one number per line, "number|price AZN". Posted in this order, 2 per post, never repeated.
-077 271 33 33|600
-099 347 47 47|2000
 077 271 44 44|600
 099 348 48 48|2000
 077 271 66 66|600
