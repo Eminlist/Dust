@@ -1,0 +1,70 @@
+name: "ProTechtor: Firestore rules (dərc)"
+
+# firestore.rules dəyişəndə və ya əl ilə işə salınanda qaydaları birbaşa API ilə dərc edir
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # 12: qaydalar dərc olunmazdan əvvəl emulyatorda yoxlanılır; test keçməsə dərc olunmur
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tools/firestore-tests
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: Eminlist/protector
+          token: ${{ secrets.SITE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      PROJECT: protechtor-99407
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: Eminlist/protector
+          token: ${{ secrets.SITE_TOKEN }}
+          persist-credentials: false
+      - name: Token
+        run: |
+          [ -n "$FIREBASE_SA" ] || { echo "::error::FIREBASE_SA secret yoxdur"; exit 1; }
+          printf '%s' "$FIREBASE_SA" > /tmp/sa.json
+          gcloud auth activate-service-account --key-file=/tmp/sa.json --quiet
+          T=$(gcloud auth print-access-token); echo "::add-mask::$T"; echo "TOKEN=$T" >> $GITHUB_ENV
+          rm -f /tmp/sa.json
+      - name: Ruleset yarat
+        run: |
+          jq -n --rawfile c firestore.rules '{source:{files:[{name:"firestore.rules",content:$c}]}}' > body.json
+          code=$(curl -sS -o rs.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            "https://firebaserules.googleapis.com/v1/projects/$PROJECT/rulesets" -d @body.json)
+          echo "HTTP $code"; jq -r ".error.message // empty" rs.json
+          [ "$code" = "200" ] || exit 1
+          echo "RS=$(jq -r .name rs.json)" >> $GITHUB_ENV
+      - name: Release (dərc et)
+        run: |
+          jq -n --arg n "projects/$PROJECT/releases/cloud.firestore" --arg r "$RS" '{release:{name:$n,rulesetName:$r}}' > rel.json
+          code=$(curl -sS -o out.json -w '%{http_code}' -X PATCH \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            "https://firebaserules.googleapis.com/v1/projects/$PROJECT/releases/cloud.firestore" -d @rel.json)
+          echo "HTTP $code"; jq -r ".error.message // empty" out.json
+          [ "$code" = "200" ] || exit 1
+          echo "✓ Qaydalar dərc olundu: $RS"

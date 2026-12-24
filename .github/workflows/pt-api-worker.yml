@@ -1,0 +1,48 @@
+name: "ProTechtor: Deploy protector-api Worker"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PUSH_KEY: ${{ secrets.PUSH_KEY }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: Eminlist/protector
+          token: ${{ secrets.SITE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - name: Check secrets
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN və CLOUDFLARE_ACCOUNT_ID secrets əlavə edilməyib"; exit 1; fi
+      - name: Find D1 id and write wrangler.toml
+        working-directory: api-worker
+        run: |
+          npx -y wrangler@4.173.1 d1 list --json > d1.json
+          ID=$(node -e "const a=JSON.parse(require('fs').readFileSync('d1.json','utf8'));const d=a.find(x=>x.name==='protector-db');if(!d){console.error('protector-db tapılmadı');process.exit(1)}console.log(d.uuid||d.id)")
+          sed "s/__D1_ID__/$ID/" wrangler.template.toml > wrangler.toml
+          rm d1.json
+      - name: Deploy
+        working-directory: api-worker
+        run: |
+          npx -y wrangler@4.173.1 deploy -c wrangler.toml > /tmp/deploy.log 2>&1 && echo OK || { grep -iE 'error|✘' /tmp/deploy.log | head -10; exit 1; }
+      - name: "Sync PUSH_KEY (protector-api → protector-data, şifrə bərpası məktubu)"
+        if: ${{ env.PUSH_KEY != '' }}
+        working-directory: api-worker
+        run: printf '%s' "$PUSH_KEY" | npx -y wrangler@4.173.1 secret put PUSH_KEY --name protector-api
+      - name: "Sync FIREBASE_SA (protector-api — Premium yoxlaması Firestore-da App Check «Enforce» ilə də işləsin)"
+        if: ${{ env.FIREBASE_SA != '' }}
+        working-directory: api-worker
+        run: printf '%s' "$FIREBASE_SA" | npx -y wrangler@4.173.1 secret put FIREBASE_SA --name protector-api

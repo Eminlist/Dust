@@ -1,0 +1,88 @@
+name: "ProTechtor: D1 restore test (protector-db)"
+
+# Backup-ın həqiqətən bərpa oluna bildiyini yoxlayır:
+# canlı bazanın nüsxəsi götürülür → ayrıca boş SQLite bazasına tam bərpa edilir → bütövlük yoxlanır →
+# hər cədvəlin sətir sayı canlı bazaya tutuşdurulur → nəticə Telegram-a gedir.
+# Canlı bazaya heç nə yazılmır (yalnız oxunur). Bərpa olunan nüsxə iş bitəndə silinir.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "15 6 2 * *"   # hər ayın 2-si 10:15 Bakı (aylıq)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d1-export   # backup and restore test share one D1 export slot
+  cancel-in-progress: false
+
+jobs:
+  restore-test:
+    if: github.event_name != 'schedule' || vars.SITE_JOBS == 'on'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT: ${{ secrets.TG_CHAT }}
+    steps:
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - name: Install sqlite3
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sqlite3 jq
+      - name: Export live D1
+        run: |
+          # wrangler jurnala bazanın 1 saatlıq yükləmə linkini yazır; açıq repoda görünməsin deyə çıxış gizlədilir
+          for i in 1 2 3; do
+            rm -f dump.sql
+            npx -y wrangler@4.173.1 d1 export protector-db --remote --output dump.sql > /dev/null 2>&1 && break
+            [ "$i" = 3 ] && exit 1
+            echo "Export failed (attempt $i), retrying in 90s"; sleep 90
+          done
+          ls -lh dump.sql
+      - name: Restore into an empty database
+        run: |
+          rm -f restored.db
+          sqlite3 -bail restored.db < dump.sql
+          echo "INTEGRITY=$(sqlite3 restored.db 'PRAGMA integrity_check;' | head -1)" >> $GITHUB_ENV
+      - name: Compare with live
+        run: |
+          # Canlı say hər cədvəl üçün ayrıca alınır (bir böyük sorğu D1-də xəta verirdi); bir cədvəl alınmasa test dayanmır
+          TABLES=$(sqlite3 restored.db "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\' AND name NOT LIKE '\_cf\_%' ESCAPE '\' AND name NOT LIKE 'd1\_%' ESCAPE '\' AND COALESCE(sql,'') NOT LIKE 'CREATE VIRTUAL%' ORDER BY name;")
+          NT=0; ROWS=0; BAD=""; SKIP=""
+          for t in $TABLES; do
+            R=$(sqlite3 restored.db "SELECT COUNT(*) FROM \"$t\";")
+            L=""
+            for try in 1 2 3; do
+              OUT=$(npx -y wrangler@4.173.1 d1 execute protector-db --remote --json --command "SELECT COUNT(*) AS n FROM \"$t\"" 2>/dev/null || true)
+              L=$(printf '%s' "$OUT" | sed -n '/^\[/,$p' | jq -r '.[0].results[0].n // empty' 2>/dev/null || true)
+              [ -n "$L" ] && break
+              sleep 3
+            done
+            NT=$((NT+1)); ROWS=$((ROWS+R))
+            if [ -z "$L" ]; then SKIP="$SKIP $t"; continue; fi
+            # Nüsxə ilə yoxlama arasında az fərq normaldır (yeni yazılar, avtomatik təmizləmə)
+            if [ "$L" -ge 20 ] && [ $((R*100)) -lt $((L*90)) ]; then BAD="$BAD $t($R/$L)"; fi
+          done
+          echo "NT=$NT" >> $GITHUB_ENV
+          echo "ROWS=$ROWS" >> $GITHUB_ENV
+          echo "BAD=$BAD" >> $GITHUB_ENV
+          echo "SKIP=$SKIP" >> $GITHUB_ENV
+      - name: Clean up
+        if: always()
+        run: rm -f dump.sql restored.db live.json
+      - name: Report to Telegram
+        if: ${{ always() && env.TG_TOKEN != '' && env.TG_CHAT != '' }}
+        run: |
+          if [ "${{ job.status }}" = "success" ] && [ "$INTEGRITY" = "ok" ] && [ -z "$BAD" ]; then
+            TXT="✅ Bərpa testi uğurludur: baza nüsxəsi boş bazaya tam bərpa olundu. Cədvəl: $NT, sətir: $ROWS, bütövlük: ok."
+            [ -n "$SKIP" ] && TXT="$TXT Canlı sayı oxunmayan cədvəllər:$SKIP"
+          else
+            TXT="⚠️ Bərpa testi uğursuz oldu. Bütövlük: ${INTEGRITY:-yoxlanmadı}. Uyğunsuz cədvəllər:${BAD:- —}. GitHub Actions → D1 restore test bölməsinə bax."
+          fi
+          curl -fsS "https://api.telegram.org/bot$TG_TOKEN/sendMessage" -d "chat_id=$TG_CHAT" --data-urlencode "text=$TXT" > /dev/null || true
+      - name: Fail if mismatch
+        if: ${{ env.BAD != '' || env.INTEGRITY != 'ok' }}
+        run: exit 1

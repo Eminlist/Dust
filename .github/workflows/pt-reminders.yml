@@ -1,0 +1,66 @@
+name: "ProTechtor: Reminders (keys, GH_TOKEN, domain)"
+
+# Hər bazar ertəsi 10:30 Bakı vaxtı yoxlanır, lazım olanda Telegram-a xatırlatma gedir:
+# 8  — gizli açarları 6 ayda bir dəyişmək (yanvar və iyulun ilk bazar ertəsi)
+# 10 — GH_TOKEN bitməsinə 31 gün və ya az qalanda
+# 31 — protechtor.app domeninin bitməsinə 31 gün və ya az qalanda
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    if: github.event_name != 'schedule' || vars.SITE_JOBS == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT: ${{ secrets.TG_CHAT }}
+      GH_TOKEN: ${{ secrets.GH_TOKEN }}
+    steps:
+      - name: Check and notify
+        run: |
+          send() {
+            echo "$1"
+            if [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ]; then
+              curl -s -m 20 "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=$1" > /dev/null || true
+            fi
+          }
+          now=$(date -u +%s)
+          days_to() { echo $(( ( $(date -u -d "$1" +%s) - now ) / 86400 )); }
+          manual=false; [ "${{ github.event_name }}" = "workflow_dispatch" ] && manual=true
+
+          # 8: gizli açarlar — yanvar və iyulun ilk bazar ertəsi
+          m=$(TZ=Asia/Baku date +%-m); d=$(TZ=Asia/Baku date +%-d)
+          if { [ "$m" = 1 ] || [ "$m" = 7 ]; } && [ "$d" -le 7 ]; then
+            send "$(printf '🔑 6 ayda bir xatırlatma: gizli açarları dəyişmək vaxtıdır\n\nprotector: CLOUDFLARE_API_TOKEN, GH_TOKEN, PUSH_KEY, SMTP_PASS (Gmail tətbiq şifrəsi), TG_TOKEN, FIREBASE_SA\nprotector-push: FCM_SA\nProTechtor (APK): APK_PUSH_TOKEN, PUSH_KEY\n\nPUSH_KEY hər yerdə eyni olmalıdır. Açarı dəyişməzdən əvvəl Claude-a yazın.')"
+          fi
+
+          # 10: GH_TOKEN bitmə tarixi (GitHub cavabının başlığında gəlir)
+          if [ -n "$GH_TOKEN" ]; then
+            exp=$(curl -sI -m 20 -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/rate_limit | tr -d '\r' | awk -F': ' 'tolower($1)=="github-authentication-token-expiration"{print $2}')
+            if [ -n "$exp" ]; then
+              left=$(days_to "$exp")
+              echo "GH_TOKEN: $exp ($left gün)"
+              if [ "$left" -le 31 ]; then
+                send "$(printf '⏳ GH_TOKEN-in bitməsinə %s gün qalıb (%s).\nYeni token yaradıb Eminlist/Dust secret-lərində GH_TOKEN-i dəyişin, yoxsa baza GitHub-dan gətirilməyəcək.' "$left" "$exp")"
+              fi
+            else
+              echo "GH_TOKEN: bitmə tarixi yoxdur və ya oxunmadı"
+            fi
+          fi
+
+          # 31: domen (RDAP); oxunmasa son bilinən tarix
+          dexp=$(curl -s -m 20 https://pubapi.registry.google/rdap/domain/protechtor.app | jq -r '.events[]? | select(.eventAction=="expiration") | .eventDate' 2>/dev/null | head -1)
+          [ -n "$dexp" ] || dexp="2027-10-10T15:55:48Z"
+          dleft=$(days_to "$dexp")
+          echo "Domen: $dexp ($dleft gün)"
+          if [ "$dleft" -le 31 ]; then
+            send "$(printf '🌐 protechtor.app domeninin bitməsinə %s gün qalıb (%s).\nCloudflare-də avtomatik yeniləmə açıqdır; kartın etibarlı olduğunu yoxlayın: Cloudflare → Domain Registration → Manage Domains.' "$dleft" "${dexp%%T*}")"
+          fi
+
+          if $manual; then send "✅ Xatırlatma yoxlaması işləyir (əl ilə işə salındı). GH_TOKEN: ${exp:-?}, domen: ${dexp%%T*}"; fi
