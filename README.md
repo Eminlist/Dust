@@ -3,12 +3,12 @@
 
 | Operator | Nömrə | Fayl |
 |---|---|---|
-| Bakcell | 6 915 245 | 170 |
-| Nar | 3 669 801 | 114 |
+| Bakcell | 6 915 072 | 170 |
+| Nar | 3 669 800 | 114 |
 
-**CƏMİ: 10 585 046**
+**CƏMİ: 10 584 872**
 
-Yenilənib: 24.12.2026 18:38 (Bakı vaxtı)
+Yenilənib: 25.12.2026 00:25 (Bakı vaxtı)
 <!--/SAY-->
 
 # Dust — nömrə bazası skriptləri
