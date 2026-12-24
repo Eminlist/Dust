@@ -2,9 +2,16 @@ name: Threads test postu
 
 on:
   workflow_dispatch:
+    inputs:
+      kind:
+        description: "video (son 14:00 videosu) or image (son şəkil)"
+        required: true
+        default: video
+        type: choice
+        options: [video, image]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   post:
@@ -14,6 +21,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Post the latest picture to Threads
+        if: inputs.kind == 'image'
         run: |
           IMG=$(ls social/out/*.jpg | sort | tail -1)
           bash social/threads.sh IMAGE "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/$IMG" "${IMG%.jpg}.txt"
+      - name: Rebuild and post the latest video to Threads
+        if: inputs.kind == 'video'
+        run: |
+          pip install -q pillow opencv-python-headless numpy
+          command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -yq ffmpeg)
+          TXT=$(ls social/out/*-video.txt | sort | tail -1)
+          mapfile -t items < <(sed -nE 's/^🔹 (.*) — ([0-9]+) AZN.*/\1|\2/p' "$TXT")
+          python3 social/make_video.py "${items[0]}" "${items[1]}" /tmp/video.mp4
+          bash social/threads_video.sh /tmp/video.mp4 "$TXT"

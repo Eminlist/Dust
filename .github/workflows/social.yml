@@ -142,9 +142,8 @@ jobs:
         run: |
           FILE="${{ steps.build.outputs.IMG }}"
           if [[ "$FILE" == *.mp4 ]]; then
-            # Threads needs a public link and the video is not in the repo: use Instagram's own link
-            TYPE=VIDEO; URL=$(curl -s "$G/$PID?fields=media_url&access_token=$TOKEN" | jq -r '.media_url // empty')
+            # the video is not kept in the repo: give Threads its own direct link for a short time
+            bash social/threads_video.sh "$FILE" "${{ steps.build.outputs.CAP }}"
           else
-            TYPE=IMAGE; URL="https://raw.githubusercontent.com/${{ github.repository }}/${{ steps.img.outputs.SHA }}/$FILE"
+            bash social/threads.sh IMAGE "https://raw.githubusercontent.com/${{ github.repository }}/${{ steps.img.outputs.SHA }}/$FILE" "${{ steps.build.outputs.CAP }}"
           fi
-          bash social/threads.sh "$TYPE" "$URL" "${{ steps.build.outputs.CAP }}"
