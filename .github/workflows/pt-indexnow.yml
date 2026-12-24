@@ -1,0 +1,53 @@
+name: "ProTechtor: IndexNow (Bing)"
+
+# 98: sayt xəritəsindəki ünvanlar IndexNow ilə Bing və Yandex-ə bildirilir.
+# Sayt yayımlanandan sonra və hər gün; yalnız əvvəl göndərilməmiş (yeni) ünvanlar göndərilir.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_run:
+    workflows: ["ProTechtor: Deploy site (protechtor.app)"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    if: (github.event_name != 'schedule' || vars.SITE_JOBS == 'on') && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      UA: ${{ secrets.UPTIME_UA }}
+      KEY: 0e3536660d0a71ff52e3c6dffb7da0ff
+    steps:
+      # Əvvəl göndərilmiş ünvanların siyahısı (sent.txt) işlər arasında keşdə saxlanılır
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: sent.txt
+          key: indexnow-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: indexnow-
+      - name: Submit sitemap URLs
+        run: |
+          curl -sf -m 30 "https://protechtor.app/$KEY.txt" | grep -q "$KEY" || { echo "::error::Açar faylı saytda yoxdur"; exit 1; }
+          touch sent.txt; : > all.txt
+          for f in sitemap sitemap-ru sitemap-tr sitemap-en; do
+            code=$(curl -s -m 60 --compressed -A "$UA" -o "$f.xml" -w '%{http_code}' "https://protechtor.app/$f.xml")
+            echo "$f.xml: HTTP $code, $(wc -c < "$f.xml") bayt"
+            [ "$code" = 200 ] || { echo "::error::$f.xml oxunmadı"; exit 1; }
+            grep -o '<loc>[^<]*</loc>' "$f.xml" | sed 's#</\?loc>##g' >> all.txt || true
+          done
+          [ -s all.txt ] || { echo "::error::Sayt xəritəsi boşdur"; exit 1; }
+          sort -u sent.txt -o sent.txt
+          sort -u all.txt | comm -23 - sent.txt > urls.txt
+          echo "Ünvan sayı: $(wc -l < all.txt), yeni: $(wc -l < urls.txt)"
+          [ -s urls.txt ] || { echo "✅ Yeni ünvan yoxdur"; exit 0; }
+          # IndexNow bir sorğuda ən çox 10 000 ünvan qəbul edir
+          split -l 10000 urls.txt part_
+          for p in part_*; do
+            jq -Rn --arg k "$KEY" '{host:"protechtor.app",key:$k,keyLocation:("https://protechtor.app/"+$k+".txt"),urlList:[inputs]}' < "$p" > body.json
+            code=$(curl -s -m 60 -o out.txt -w '%{http_code}' -X POST https://api.indexnow.org/indexnow -H "Content-Type: application/json; charset=utf-8" -d @body.json)
+            echo "IndexNow cavabı: HTTP $code"; cat out.txt || true
+            case "$code" in 200|202) cat "$p" >> sent.txt; echo "✅ Göndərildi";; *) exit 1;; esac
+          done

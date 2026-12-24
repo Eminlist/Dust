@@ -1,0 +1,56 @@
+name: "ProTechtor: Uptime + smoke test"
+
+# Rev. 001:
+# - Hər 15 dəqiqədən bir: sayt, proqram və serverlər işləyirmi? İşləmirsə — Telegram xəbərdarlığı (TG_TOKEN / TG_CHAT).
+# - Sayt yayımlanandan dərhal sonra (smoke test): əsas səhifələr və serverlər yoxlanılır.
+# Xəta bir dəfəlik olmasın deyə 60 saniyə sonra təkrar yoxlanılır; yalnız ikinci dəfə də alınmasa xəbər gedir.
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["ProTechtor: Deploy site (protechtor.app)", "ProTechtor: Deploy protector-api Worker", "ProTechtor: Deploy protector-data Worker", "ProTechtor: Deploy protector-push Worker", "ProTechtor: Deploy protector-chat Worker"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      UA: ${{ secrets.UPTIME_UA }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT: ${{ secrets.TG_CHAT }}
+    steps:
+      - name: Yoxla
+        run: |
+          check() {
+            local bad=""
+            for spec in \
+              "https://protechtor.app/|ProTechtor" \
+              "https://protechtor.app/application/eminapp/|app/js/version.js" \
+              "https://protechtor.app/api/d/health|ok" \
+              "https://protechtor.app/api/v/|protector-api" \
+              "https://protechtor.app/api/d/cfg/landing|mode" \
+              "https://protechtor.app/robots.txt|Sitemap" \
+              "https://protechtor.app/privacy|ProTechtor" \
+              "https://protechtor.app/apk/version.json|versionCode"; do
+              u="${spec%%|*}"; want="${spec##*|}"
+              body=$(curl -s -m 25 -A "$UA" -w "\n%{http_code}" "$u" || true)
+              code=$(echo "$body" | tail -n1)
+              if [ "$code" != "200" ] || ! echo "$body" | grep -q "$want"; then bad="$bad\n• $u → $code"; fi
+            done
+            printf "%b" "$bad"
+          }
+          r1=$(check)
+          if [ -z "$r1" ]; then echo "✅ Hamısı işləyir"; exit 0; fi
+          echo "Birinci yoxlama: $r1"; sleep 60
+          r2=$(check)
+          if [ -z "$r2" ]; then echo "✅ İkinci yoxlamada hamısı işləyir"; exit 0; fi
+          kind="⏱ Uptime"; [ "${{ github.event_name }}" = "workflow_run" ] && kind="🧪 Yayımdan sonra yoxlama (${{ github.event.workflow_run.name }})"
+          msg=$(printf "⚠️ %s: problem var\n%b\n\nBakı vaxtı: %s" "$kind" "$r2" "$(TZ=Asia/Baku date '+%d.%m.%Y %H:%M')")
+          echo "$msg"
+          if [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ]; then
+            curl -s -m 20 "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=${msg}" > /dev/null || true
+          fi
+          exit 1

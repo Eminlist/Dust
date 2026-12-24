@@ -1,0 +1,75 @@
+name: "ProTechtor: Deploy protector-data Worker"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT: ${{ secrets.TG_CHAT }}
+      PUSH_KEY: ${{ secrets.PUSH_KEY }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      # Məktublar: system@protechtor.app adından Gmail SMTP (SMTP_PASS — Gmail «App password»)
+      SMTP_PASS: ${{ secrets.SMTP_PASS }}
+      SMTP_USER: ${{ vars.SMTP_USER || secrets.SMTP_USER || 'app.protechtor@gmail.com' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: Eminlist/protector
+          token: ${{ secrets.SITE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - name: Check secrets
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN və CLOUDFLARE_ACCOUNT_ID secrets əlavə edilməyib"; exit 1; fi
+      - name: Find D1 id and write wrangler.toml
+        working-directory: data-worker
+        run: |
+          npx -y wrangler@4.173.1 d1 list --json > d1.json
+          ID=$(node -e "const a=JSON.parse(require('fs').readFileSync('d1.json','utf8'));const d=a.find(x=>x.name==='protector-db');if(!d){console.error('protector-db tapılmadı');process.exit(1)}console.log(d.uuid||d.id)")
+          sed -e "s/__D1_ID__/$ID/" -e "s/__SMTP_USER__/$SMTP_USER/" wrangler.template.toml > wrangler.toml
+          rm d1.json
+      - name: Deploy
+        working-directory: data-worker
+        run: |
+          npx -y wrangler@4.173.1 deploy -c wrangler.toml > /tmp/deploy.log 2>&1 && echo OK || { grep -iE 'error|✘' /tmp/deploy.log | head -10; exit 1; }
+      - name: Sync Telegram secrets (protector-data)
+        if: ${{ env.TG_TOKEN != '' && env.TG_CHAT != '' }}
+        working-directory: data-worker
+        run: |
+          printf '%s' "$TG_TOKEN" | npx -y wrangler@4.173.1 secret put TG_TOKEN --name protector-data
+          printf '%s' "$TG_CHAT" | npx -y wrangler@4.173.1 secret put TG_CHAT --name protector-data
+      - name: Sync PUSH_KEY (protector-data — adminə push)
+        if: ${{ env.PUSH_KEY != '' }}
+        working-directory: data-worker
+        run: printf '%s' "$PUSH_KEY" | npx -y wrangler@4.173.1 secret put PUSH_KEY --name protector-data
+      - name: Sync FIREBASE_SA (protector-data — hesabın 30 gündən sonra tam silinməsi, 2FA bərpası)
+        if: ${{ env.FIREBASE_SA != '' }}
+        working-directory: data-worker
+        run: printf '%s' "$FIREBASE_SA" | npx -y wrangler@4.173.1 secret put FIREBASE_SA --name protector-data
+      - name: Sync GH_TOKEN (protector-data — sağlamlıq panelində GitHub Actions nəticələri)
+        if: ${{ env.GH_TOKEN != '' }}
+        working-directory: data-worker
+        run: printf '%s' "$GH_TOKEN" | npx -y wrangler@4.173.1 secret put GH_TOKEN --name protector-data
+      - name: Sync SMTP_PASS (protector-data — təsdiq, şifrə bərpası, e-poçt dəyişmə və yeni cihaz məktubları)
+        if: ${{ env.SMTP_PASS != '' }}
+        working-directory: data-worker
+        run: printf '%s' "$SMTP_PASS" | tr -d ' \r\n' | npx -y wrangler@4.173.1 secret put SMTP_PASS --name protector-data
+      - name: SMTP_PASS yoxlaması
+        if: ${{ env.SMTP_PASS == '' }}
+        run: echo "::warning::SMTP_PASS secret yoxdur — məktublar göndərilməyəcək"
+      - name: Telegram test (only on manual run)
+        if: ${{ github.event_name == 'workflow_dispatch' && env.TG_TOKEN != '' && env.TG_CHAT != '' }}
+        run: |
+          curl -fsS "https://api.telegram.org/bot$TG_TOKEN/sendMessage" -d "chat_id=$TG_CHAT" --data-urlencode "text=✅ protector-data: xəbərdarlıq sistemi işləyir" > /dev/null && echo "Telegram OK"

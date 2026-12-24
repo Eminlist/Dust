@@ -1,0 +1,59 @@
+name: "ProTechtor: Cloudflare free limits (80% warning)"
+
+# 29: Cloudflare pulsuz planının gündəlik limitlərinin 80%-i dolanda Telegram-a xəbərdarlıq.
+# Limitlər (pulsuz plan, gün UTC 00:00-da, Bakı ilə 04:00-da sıfırlanır):
+#   Workers sorğuları 100 000 / gün · D1 oxunan sətir 5 000 000 / gün · D1 yazılan sətir 100 000 / gün · D1 yaddaş 5 GB
+# Yoxlama gündə iki dəfə: 16:00 və 00:00 Bakı vaxtı.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 12,20 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  usage:
+    if: github.event_name != 'schedule' || vars.SITE_JOBS == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT: ${{ secrets.TG_CHAT }}
+    steps:
+      - name: Check usage
+        run: |
+          d=$(date -u +%F)
+          q='query($a:String!,$d:Date!){viewer{accounts(filter:{accountTag:$a}){w:workersInvocationsAdaptive(limit:100,filter:{date:$d}){sum{requests}} d1:d1AnalyticsAdaptiveGroups(limit:100,filter:{date:$d}){sum{rowsRead rowsWritten}} s:d1StorageAdaptiveGroups(limit:20,filter:{date:$d}){max{databaseSizeBytes}}}}}'
+          body=$(jq -n --arg q "$q" --arg a "$CLOUDFLARE_ACCOUNT_ID" --arg d "$d" '{query:$q,variables:{a:$a,d:$d}}')
+          r=$(curl -s -m 30 https://api.cloudflare.com/client/v4/graphql -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" -d "$body")
+          if [ "$(echo "$r" | jq '.errors != null and (.errors|length) > 0')" = "true" ] || [ "$(echo "$r" | jq '.data.viewer.accounts|length')" != "1" ]; then
+            echo "::error::Cloudflare analytics oxunmadı (tokenə «Account Analytics: Read» icazəsi lazımdır): $(echo "$r" | jq -c '.errors')"
+            exit 1
+          fi
+          a=$(echo "$r" | jq '.data.viewer.accounts[0]')
+          req=$(echo "$a" | jq '[.w[].sum.requests]|add // 0')
+          rd=$(echo "$a" | jq '[.d1[].sum.rowsRead]|add // 0')
+          wr=$(echo "$a" | jq '[.d1[].sum.rowsWritten]|add // 0')
+          st=$(echo "$a" | jq '[.s[].max.databaseSizeBytes]|add // 0')
+          pct() { echo $(( $1 * 100 / $2 )); }
+          line() { printf '%s: %s / %s (%s%%)' "$1" "$2" "$3" "$(pct "$2" "$3")"; }
+          L1=$(line "Workers sorğuları" "$req" 100000)
+          L2=$(line "D1 oxunan sətir" "$rd" 5000000)
+          L3=$(line "D1 yazılan sətir" "$wr" 100000)
+          L4=$(printf 'D1 yaddaş: %s MB / 5120 MB (%s%%)' "$(( st / 1048576 ))" "$(pct "$st" 5368709120)")
+          printf '%s\n%s\n%s\n%s\n' "$L1" "$L2" "$L3" "$L4"
+          hot=""
+          [ "$(pct "$req" 100000)" -ge 80 ] && hot="$hot\n• $L1"
+          [ "$(pct "$rd" 5000000)" -ge 80 ] && hot="$hot\n• $L2"
+          [ "$(pct "$wr" 100000)" -ge 80 ] && hot="$hot\n• $L3"
+          [ "$(pct "$st" 5368709120)" -ge 80 ] && hot="$hot\n• $L4"
+          if [ -n "$hot" ]; then
+            msg=$(printf "⚠️ Cloudflare pulsuz limitinin 80%%-i doldu (bu gün, UTC)%b\n\nLimit dolsa, həmin gün sayt sorğulara cavab verməyə bilər. Gün Bakı vaxtı ilə 04:00-da sıfırlanır." "$hot")
+            echo "$msg"
+            if [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ]; then
+              curl -s -m 20 "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=${msg}" > /dev/null || true
+            fi
+          fi

@@ -1,0 +1,73 @@
+name: "ProTechtor: D1 backup (protector-db)"
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "5 6 1 * *"   # hər ayın 1-i 10:05 Bakı (aylıq)
+
+concurrency:
+  group: d1-export   # backup and restore test share one D1 export slot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    if: github.event_name != 'schedule' || vars.SITE_JOBS == 'on'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT: ${{ secrets.TG_CHAT }}
+      BACKUP_PUB: age1s9zpgy6t9clh6vylr007y5g5necrmr30ndg9j5nfd6kgac4kjegqsd57es
+    steps:
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - name: Install age (encryption)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq age
+      - name: Type and file name
+        run: |
+          if [ "${{ github.event.schedule }}" = "5 6 1 * *" ]; then KIND=ayliq; DAYS=400; else KIND=heftelik; DAYS=90; fi
+          [ "${{ github.event_name }}" != "schedule" ] && KIND=elle && DAYS=30
+          echo "KIND=$KIND" >> $GITHUB_ENV
+          echo "DAYS=$DAYS" >> $GITHUB_ENV
+          echo "FILE=protector-db_${KIND}_$(TZ=Asia/Baku date +%Y-%m-%d_%H%M).sql" >> $GITHUB_ENV
+      - name: Export D1
+        run: |
+          # wrangler jurnala bazanın 1 saatlıq yükləmə linkini yazır; açıq repoda görünməsin deyə çıxış gizlədilir
+          for i in 1 2 3; do
+            rm -f "$FILE"
+            npx -y wrangler@4.173.1 d1 export protector-db --remote --output "$FILE" > /dev/null 2>&1 && break
+            [ "$i" = 3 ] && exit 1
+            echo "Export failed (attempt $i), retrying in 90s"; sleep 90
+          done
+          gzip -9 "$FILE"
+          # Şifrələmə: burada yalnız açıq açar var; faylı yalnız sahibindəki gizli açar (ProTechtor-backup-acar.txt, 21.11.2026-dan) aça bilər
+          age -r "$BACKUP_PUB" -o "$FILE.gz.age" "$FILE.gz"
+          rm -f "$FILE.gz"
+          ls -lh "$FILE.gz.age"
+      - name: Keep as GitHub artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ env.FILE }}
+          path: ${{ env.FILE }}.gz.age
+          retention-days: ${{ env.DAYS }}
+      - name: Send to Telegram
+        if: ${{ env.TG_TOKEN != '' && env.TG_CHAT != '' }}
+        run: |
+          SIZE=$(stat -c %s "$FILE.gz.age")
+          if [ "$SIZE" -lt 49000000 ]; then
+            curl -fsS "https://api.telegram.org/bot$TG_TOKEN/sendDocument" -F "chat_id=$TG_CHAT" \
+              -F "document=@$FILE.gz.age" -F "caption=💾 D1 backup ($KIND, şifrəli): $(numfmt --to=iec $SIZE)" > /dev/null && echo "Telegram OK"
+          else
+            curl -fsS "https://api.telegram.org/bot$TG_TOKEN/sendMessage" -d "chat_id=$TG_CHAT" \
+              --data-urlencode "text=💾 D1 backup ($KIND) hazırdır, amma $(numfmt --to=iec $SIZE) — Telegram üçün böyükdür. GitHub Actions → D1 backup bölməsindən yüklə." > /dev/null
+          fi
+      - name: Alert on failure
+        if: ${{ failure() && env.TG_TOKEN != '' }}
+        run: |
+          curl -fsS "https://api.telegram.org/bot$TG_TOKEN/sendMessage" -d "chat_id=$TG_CHAT" \
+            --data-urlencode "text=⚠️ D1 backup ($KIND) alınmadı. GitHub Actions-a bax." > /dev/null || true

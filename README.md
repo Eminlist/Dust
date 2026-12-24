@@ -83,3 +83,10 @@ Qaydalar:
 - Eyni nömrə iki kateqoriyada çıxsa, **ən ucuz** qiymətli qalır.
 - Saytın adi səhifələməsi sabit deyil (nömrələrin təxminən 30%-i buraxılır), ona görə skript `number` axtarış şablonunu (`3******`, `33*****` ...) hissələrə bölür. Hər hissədə ≤ 50 nömrə olanda bir səhifə onu tam əhatə edir. Log sonunda `toplanan` ilə `saytda` saylarının uyğunluğu yoxlanır.
 - API səhifəsi alınmasa və ya siyahı şübhəli dərəcədə (50%+) azalsa, run xəta ilə dayanır və heç nə silinmir.
+
+## ProTechtor işləri (`pt-*.yml`)
+
+Saytın avtomatik işləri (yayım, ehtiyat nüsxə, xatırlatma, IndexNow) burada işləyir; kod `Eminlist/protector` reposunda qalır və `SITE_TOKEN` ilə oxunur. Bu işlərin jurnalına şəxsi məlumat, baza linki və ya cədvəl adları yazılmamalıdır — jurnal hamıya açıqdır.
+
+- Açarlar (Settings → Secrets and variables → Actions → Secrets): `SITE_TOKEN` (yalnız protector, Contents: Read), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `GH_TOKEN`, `PUSH_KEY`, `FIREBASE_SA`, `SMTP_PASS`, `TG_TOKEN`, `TG_CHAT`, `UPTIME_UA`.
+- Vaxtla işləyənlər yalnız **Variables** bölməsində `SITE_JOBS` = `on` olanda başlayır. Onu yandıranda protector-dakı eyni işlər söndürülməlidir.
