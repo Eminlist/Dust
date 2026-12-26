@@ -1,12 +1,11 @@
 name: Nar Nömrə Skraper
 
 # The run title carries the mode, so a scheduled run is only skipped by an active run of the same kind.
-run-name: "Nar ${{ github.event.inputs.mode || (github.event.schedule == '12 * * * *' && 'premium' || 'sade') }}"
+run-name: "Nar ${{ github.event.inputs.mode || 'all' }}"
 
 on:
   schedule:
-    - cron: '12 * * * *'          # hər saat: qiymətli səviyyələr (premium)
-    - cron: '30 3,15 * * *'       # gündə 2 dəfə (07:30, 19:30 Bakı): adi nömrələr (General)
+    - cron: '45 3,15 * * *'       # gündə 2 dəfə (07:45, 19:45 Bakı): hamısı
   workflow_dispatch:
     inputs:
       mode:
@@ -65,7 +64,7 @@ jobs:
             exit 1
           fi
           mode=$(printf '%s' "$IN_MODE" | tr -cd 'a-z')
-          case "$mode" in premium|sade|all) ;; *) if [ "$SCHEDULE" = "12 * * * *" ]; then mode=premium; else mode=sade; fi ;; esac
+          case "$mode" in premium|sade|all) ;; *) mode=all ;; esac
           parts=$(printf '%s' "$IN_PARTS" | tr -cd 'P0-9')
           if [ -z "$parts" ]; then
             case "$mode" in premium) parts=P ;; sade) parts=0123456789 ;; *) parts=P0123456789 ;; esac
@@ -167,13 +166,13 @@ jobs:
     if: ${{ !cancelled() && needs.plan.outputs.go == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Start the unfinished parts again (6 hour limit or an error)
+      - name: Start the unfinished parts again (6 hour limit only, errors are not retried)
         env:
           GH_TOKEN: ${{ github.token }}
           IN_ATTEMPT: ${{ github.event.inputs.attempt }}
         run: |
           jobs=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100" \
-                 --jq '.jobs[] | "\(.name)|\(.conclusion)"')
+                 --jq '.jobs[] | select(.conclusion == "timed_out" or (.conclusion == "failure" and ((.completed_at | fromdate) - (.started_at | fromdate)) > 18000)) | "\(.name)|\(.conclusion)"')
           todo=""
           while IFS='|' read -r name concl; do
             case "$concl" in failure|timed_out) ;; *) continue ;; esac
