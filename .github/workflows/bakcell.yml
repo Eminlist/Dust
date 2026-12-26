@@ -1,12 +1,11 @@
 name: Bakcell Nömrə Skraper
 
 # The run title carries the mode, so a scheduled run is only skipped by an active run of the same kind.
-run-name: "Bakcell ${{ github.event.inputs.mode || (github.event.schedule == '10 * * * *' && 'premium' || 'sade') }}"
+run-name: "Bakcell ${{ github.event.inputs.mode || 'all' }}"
 
 on:
   schedule:
-    - cron: '10 * * * *'          # hər saat: qiymətli nömrələr (premium)
-    - cron: '30 0,8,16 * * *'     # gündə 3 dəfə (04:30, 12:30, 20:30 Bakı): adi (Sadə) nömrələr
+    - cron: '30 3,15 * * *'       # gündə 2 dəfə (07:30, 19:30 Bakı): hamısı
   workflow_dispatch:
     inputs:
       mode:
@@ -30,10 +29,6 @@ on:
         description: 'Yarımçıq run-u davam etdir (limitdən sonra avtomatik true olur)'
         type: boolean
         default: false
-      attempt:
-        description: 'Daxili (boş saxla): xətadan sonra neçənci avtomatik davam'
-        required: false
-        default: '0'
 
 permissions:
   contents: read
@@ -62,9 +57,7 @@ jobs:
             exit 1
           fi
           mode=$(printf '%s' "$IN_MODE" | tr -cd 'a-z')
-          if [ -z "$mode" ]; then
-            if [ "$SCHEDULE" = "10 * * * *" ]; then mode=premium; else mode=sade; fi
-          fi
+          if [ -z "$mode" ]; then mode=all; fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "Rejim: $mode"
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; exit 0; fi
@@ -158,27 +151,3 @@ jobs:
             -f mode="${{ needs.gate.outputs.mode }}" \
             -f min_price="${{ github.event.inputs.min_price || '3' }}" \
             -f resume=true
-
-  finish:
-    needs: [gate, scrape]
-    if: ${{ !cancelled() && needs.gate.outputs.go == 'true' && needs.scrape.result == 'failure' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Continue after an error (saved progress is kept)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IN_MODE: ${{ needs.gate.outputs.mode }}
-          IN_MIN: ${{ github.event.inputs.min_price || '3' }}
-          IN_ATTEMPT: ${{ github.event.inputs.attempt }}
-        run: |
-          mode=$(printf '%s' "$IN_MODE" | tr -cd 'a-z')
-          min=$(printf '%s' "$IN_MIN" | tr -cd '0-9.')
-          prev=$(printf '%s' "$IN_ATTEMPT" | tr -cd '0-9'); next=$(( ${prev:-0} + 1 ))
-          if [ "$next" -gt 5 ]; then
-            echo "::error::5 dəfə xətadan sonra davam etdirildi, yenə alınmadı. Növbəti gündəlik run yenidən yoxlayacaq."
-            exit 1
-          fi
-          echo "Xəta oldu — 2 dəqiqədən sonra qaldığı yerdən davam edir (cəhd $next)."
-          sleep 120
-          gh workflow run bakcell.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" \
-            -f mode="$mode" -f min_price="$min" -f resume=true -f attempt="$next"
