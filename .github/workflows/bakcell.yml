@@ -4,8 +4,9 @@ name: Bakcell Nömrə Skraper
 run-name: "Bakcell ${{ github.event.inputs.mode || 'all' }}"
 
 on:
-  schedule:
-    - cron: '30 3,15 * * *'       # gündə 2 dəfə (07:30, 19:30 Bakı): hamısı
+  # PAUSED (Dec 26 2026): automatic runs are off. To resume, uncomment the two lines below.
+  # schedule:
+  #   - cron: '30 3,15 * * *'       # gündə 2 dəfə (07:30, 19:30 Bakı): hamısı
   workflow_dispatch:
     inputs:
       mode:

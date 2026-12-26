@@ -4,8 +4,9 @@ name: Nar Nömrə Skraper
 run-name: "Nar ${{ github.event.inputs.mode || 'all' }}"
 
 on:
-  schedule:
-    - cron: '45 3,15 * * *'       # gündə 2 dəfə (07:45, 19:45 Bakı): hamısı
+  # PAUSED (Dec 26 2026): automatic runs are off. To resume, uncomment the two lines below.
+  # schedule:
+  #   - cron: '45 3,15 * * *'       # gündə 2 dəfə (07:45, 19:45 Bakı): hamısı
   workflow_dispatch:
     inputs:
       mode:
