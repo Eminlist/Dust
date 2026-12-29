@@ -1,0 +1,48 @@
+name: TEMP WARP diag
+on:
+  push:
+    branches: [warp-diag]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: bot
+      - name: Probe
+        shell: bash
+        run: |
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+          probe() {
+            for u in "https://esim.nar.az/api/number-discovery/stock/levels" \
+                     "https://esim.bakcell.com/api/number-discovery/stock/msisdn/level/organization?size=50&number=*******&levels=1,7&organization=1&msisdnType=E_SIM&page=0" \
+                     "https://bakcell.com/number-sale?tab=esim"; do
+              for ipv in -4 -6; do
+                echo "== $1 $ipv $u"
+                curl $ipv -sS -m 20 -o /tmp/body -D /tmp/h -A "$UA" -H "provider-id: 1" -H "referrer: 2" -H "Referer: https://www.nar.az/" -H "Accept: application/json" "$u" 2>&1 | head -2
+                head -1 /tmp/h; grep -iE '^(server|cf-ray|x-cdn|via|x-iinfo|x-amz|akamai)' /tmp/h
+                head -c 200 /tmp/body | tr -d '\n'; echo
+              done
+            done
+          }
+          probe DIRECT
+          dig +short esim.nar.az A esim.nar.az AAAA esim.bakcell.com A esim.bakcell.com AAAA
+      - uses: ./bot/.github/actions/warp
+      - name: Probe via WARP
+        shell: bash
+        run: |
+          curl -4 -s https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|warp|loc|colo)='
+          curl -6 -s https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|warp|loc|colo)='
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+          for u in "https://esim.nar.az/api/number-discovery/stock/levels" \
+                   "https://esim.bakcell.com/api/number-discovery/stock/msisdn/level/organization?size=50&number=*******&levels=1,7&organization=1&msisdnType=E_SIM&page=0" \
+                   "https://bakcell.com/number-sale?tab=esim"; do
+            for ipv in -4 -6; do
+              echo "== WARP $ipv $u"
+              curl $ipv -sS -m 20 -o /tmp/body -D /tmp/h -A "$UA" -H "provider-id: 1" -H "referrer: 2" -H "Referer: https://www.nar.az/" -H "Accept: application/json" "$u" 2>&1 | head -2
+              head -1 /tmp/h; grep -iE '^(server|cf-ray|x-cdn|via|x-iinfo|x-amz|akamai)' /tmp/h
+              head -c 200 /tmp/body | tr -d '\n'; echo
+            done
+          done
