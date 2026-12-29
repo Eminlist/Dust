@@ -34,7 +34,7 @@ jobs:
               "https://protechtor.app/api/d/cfg/landing|mode" \
               "https://protechtor.app/robots.txt|Sitemap" \
               "https://protechtor.app/privacy|ProTechtor" \
-              "https://protechtor.app/apk/version.json|versionCode"; do
+              "https://pro.protechtor.app/tech/version.json|versionCode"; do
               u="${spec%%|*}"; want="${spec##*|}"
               body=$(curl -s -m 25 -A "$UA" -w "\n%{http_code}" "$u" || true)
               code=$(echo "$body" | tail -n1)
