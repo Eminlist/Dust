@@ -4,9 +4,8 @@ name: Nar Nömrə Skraper
 run-name: "Nar ${{ github.event.inputs.mode || 'all' }}"
 
 on:
-  # PAUSED (Dec 26 2026): automatic runs are off. To resume, uncomment the two lines below.
-  # schedule:
-  #   - cron: '45 3,15 * * *'       # gündə 2 dəfə (07:45, 19:45 Bakı): hamısı
+  schedule:
+    - cron: '45 3,15 * * *'       # gündə 2 dəfə (07:45, 19:45 Bakı): hamısı
   workflow_dispatch:
     inputs:
       mode:
@@ -109,6 +108,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Route traffic through Cloudflare WARP (the site answers 403 to GitHub IPs)
+        uses: ./bot/.github/actions/warp
       - name: Run scraper (priced levels)
         env:
           MODE: premium
@@ -146,6 +147,8 @@ jobs:
           path: state
           key: nar-state-${{ needs.plan.outputs.base }}-${{ matrix.shard }}
           restore-keys: nar-state-${{ needs.plan.outputs.base }}-${{ matrix.shard }}-
+      - name: Route traffic through Cloudflare WARP (the site answers 403 to GitHub IPs)
+        uses: ./bot/.github/actions/warp
       - name: Run scraper (General, msisdn starts with ${{ matrix.shard }})
         env:
           MODE: sade

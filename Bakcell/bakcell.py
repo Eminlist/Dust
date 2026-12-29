@@ -38,7 +38,15 @@ SIMPLE_CHUNK = int(os.getenv("SIMPLE_CHUNK", "300000"))
 SIMPLE_PRICE = 3
 MODE = os.getenv("MODE", "premium").strip().lower()
 RESUME = os.getenv("RESUME", "false").strip().lower() == "true"
-WORKERS = max(1, int(os.getenv("WORKERS", "12")))
+WORKERS = max(1, int(os.getenv("WORKERS", "4")))
+# Short random pause before every request to the site, so the traffic looks like a person browsing.
+PAUSE_MIN, PAUSE_MAX = float(os.getenv("REQ_PAUSE_MIN", "0.3")), float(os.getenv("REQ_PAUSE_MAX", "1.0"))
+
+
+def human_pause() -> None:
+    time.sleep(random.uniform(PAUSE_MIN, max(PAUSE_MIN, PAUSE_MAX)))
+
+
 # The hourly premium run may overlap a long Sadə crawl that already uses the site's whole request budget:
 # it then asks gently (few workers set in the workflow) and waits longer before giving up (30 s per try).
 FETCH_TRIES = 14 if MODE == "premium" else 5
@@ -194,6 +202,7 @@ def fetch_pw(page, tpl, n: int):
     """Sequential fetch through the browser session (3 tries)."""
     last = None
     for attempt in range(3):
+        human_pause()
         try:
             resp = page.context.request.get(page_url(tpl, n), headers=tpl[3] or None, timeout=35000)
             if resp.ok:
@@ -211,6 +220,7 @@ def fetch_http(tpl, n: int):
     headers.pop("accept-encoding", None)
     headers["Accept-Encoding"] = "gzip"
     for attempt in range(2):
+        human_pause()
         try:
             req = urllib.request.Request(page_url(tpl, n), headers=headers)
             with urllib.request.urlopen(req, timeout=35) as r:
