@@ -57,7 +57,9 @@ CHECKPOINT_SEC = int(os.getenv("CHECKPOINT_MIN", "10")) * 60
 STATE_VERSION = 1
 MODE = os.getenv("MODE", "premium").strip().lower()
 SHARD = re.sub(r"[^0-9]", "", os.getenv("SHARD", ""))
-WORKERS = max(1, int(os.getenv("WORKERS", "20")))
+WORKERS = max(1, int(os.getenv("WORKERS", "4")))
+# Short random pause before every request to the site, so the traffic looks like a person browsing.
+PAUSE_MIN, PAUSE_MAX = float(os.getenv("REQ_PAUSE_MIN", "0.3")), float(os.getenv("REQ_PAUSE_MAX", "1.0"))
 MAX_RUNTIME = int(os.getenv("MAX_RUNTIME_MIN", "330")) * 60
 VERIFY_SAMPLES = int(os.getenv("VERIFY_SAMPLES", "300"))
 DUP_FILE = "Dublikat.json"
@@ -69,9 +71,14 @@ def log(msg: str) -> None:
     print(msg, flush=True)
 
 
+def human_pause() -> None:
+    time.sleep(random.uniform(PAUSE_MIN, max(PAUSE_MIN, PAUSE_MAX)))
+
+
 # ------------------------------------------------------------------ API ---------
 def http_json(query: dict):
     url = f"{API_URL}?{urllib.parse.urlencode(query)}"
+    human_pause()
     req = urllib.request.Request(url, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=40) as r:
         raw = r.read()
@@ -105,6 +112,7 @@ def fetch_levels() -> dict:
     """{levelId: name} from the site's own level list."""
     for attempt in range(5):
         try:
+            human_pause()
             req = urllib.request.Request(f"{API_URL}/levels", headers=HEADERS)
             with urllib.request.urlopen(req, timeout=40) as r:
                 raw = r.read()
