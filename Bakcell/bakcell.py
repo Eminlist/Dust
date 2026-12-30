@@ -31,6 +31,10 @@ from typing import Optional
 
 from playwright.sync_api import sync_playwright
 
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import ipkey  # noqa: E402  (ScraperAPI fallback, only after a direct request failed)
+
 MIN_PRICE = float(os.getenv("MIN_PRICE", "3"))
 OUT_DIR = os.getenv("OUT_DIR", "DB/Bakcell")
 STATE_DIR = os.getenv("STATE_DIR", "state")
@@ -198,24 +202,40 @@ def page_url(tpl, n: int) -> str:
     return urllib.parse.urlunparse(parsed._replace(query=urllib.parse.urlencode(q, doseq=True)))
 
 
+def api_ok(data) -> bool:
+    """A real API answer (an error page through the fallback must never look like an empty pattern)."""
+    if not isinstance(data, dict):
+        return False
+    inner = data.get("data")
+    if isinstance(inner, list):
+        return True
+    if isinstance(inner, dict) and any(isinstance(inner.get(k), list) for k in ("content", "items", "data")):
+        return True
+    return any(isinstance(data.get(k), list) for k in ("content", "items"))
+
+
 def fetch_pw(page, tpl, n: int):
-    """Sequential fetch through the browser session (3 tries)."""
+    """Sequential fetch through the browser session (3 tries), then the IP_KEY fallback."""
+    url = page_url(tpl, n)
     last = None
     for attempt in range(3):
         human_pause()
         try:
-            resp = page.context.request.get(page_url(tpl, n), headers=tpl[3] or None, timeout=35000)
+            resp = page.context.request.get(url, headers=tpl[3] or None, timeout=35000)
             if resp.ok:
                 return resp.json()
             last = f"HTTP {resp.status}"
         except Exception as e:
             last = str(e)
         time.sleep(2 * (attempt + 1))
+    data = ipkey.get_json(url, tpl[3], api_ok)
+    if data is not None:
+        return data
     raise RuntimeError(f"page={n}: {last}")
 
 
 def fetch_http(tpl, n: int):
-    """Thread-safe fetch for parallel mode. Returns None on any failure (caller falls back)."""
+    """Thread-safe fetch for parallel mode: direct first, then the IP_KEY fallback. None on failure."""
     headers = {k: v for k, v in (tpl[3] or {}).items() if not k.startswith(":")}
     headers.pop("accept-encoding", None)
     headers["Accept-Encoding"] = "gzip"
@@ -230,7 +250,7 @@ def fetch_http(tpl, n: int):
                 return json.loads(raw.decode("utf-8"))
         except Exception:
             time.sleep(1 + attempt)
-    return None
+    return ipkey.get_json(page_url(tpl, n), headers, api_ok)
 
 
 NUMBER_LEN = 7  # digits of the msisdn that the "number" pattern filter covers
@@ -641,7 +661,8 @@ def scrape_simple(page, tpl, st: dict, simple: dict, out: Output) -> bool:
             elapsed = (time.time() - START) / 60
             print(f"   Sadə: toplanan={stats.get('leaf_total', 0)}/{stats.get('root_total', '?')} | "
                   f"nömrə={len(simple['nums'])} | növbə={len(queue)} | {elapsed:.0f} dəq | "
-                  f"paralel alınmayan: {STATS['fallback']}/{STATS['pages']}", flush=True)
+                  f"paralel alınmayan: {STATS['fallback']}/{STATS['pages']} | IP_KEY sorğu: {ipkey.STATS['calls']}",
+                  flush=True)
         if st.get("partial_ok") and time.time() - last_publish[0] >= PUBLISH_INTERVAL:
             t0 = time.time()
             publish_partial(simple, out)
@@ -777,10 +798,13 @@ def main():
 
             page.on("response", on_response)
             print("\nSəhifə açılır...", flush=True)
-            page.goto(f"{BASE_URL}?tab=esim", wait_until="networkidle", timeout=60000)
-            page.wait_for_timeout(2000)
-            for cat in want.values():
-                print(f"  {'✓' if click_category(page, cat) else '✗'} {cat}", flush=True)
+            try:
+                page.goto(f"{BASE_URL}?tab=esim", wait_until="networkidle", timeout=60000)
+                page.wait_for_timeout(2000)
+                for cat in want.values():
+                    print(f"  {'✓' if click_category(page, cat) else '✗'} {cat}", flush=True)
+            except Exception as e:  # site page blocked/unreachable: the API templates below still work
+                print(f"  Sayt səhifəsi açılmadı ({str(e)[:100]}) — standart API şablonu ilə davam.", flush=True)
             templates = build_templates(captured, want)
 
             for cat in todo:
