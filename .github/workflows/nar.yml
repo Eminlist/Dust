@@ -110,14 +110,12 @@ jobs:
           python-version: '3.12'
       - name: Route traffic through Cloudflare WARP (the site answers 403 to GitHub IPs)
         uses: ./bot/.github/actions/warp
-        continue-on-error: ${{ secrets.IP_KEY != '' }}   # with a key, a failed WARP leaves the requests to the IP_KEY fallback
       - name: Run scraper (priced levels)
         env:
           MODE: premium
           GITHUB_TOKEN: ${{ secrets.DB_TOKEN }}
           GITHUB_REPO: ${{ env.DB_REPO }}
           GITHUB_BRANCH: main
-          IP_KEY: ${{ secrets.IP_KEY }}   # ScraperAPI key, used only after a direct request failed
         run: python bot/Nar/nar.py
 
   general:
@@ -151,7 +149,6 @@ jobs:
           restore-keys: nar-state-${{ needs.plan.outputs.base }}-${{ matrix.shard }}-
       - name: Route traffic through Cloudflare WARP (the site answers 403 to GitHub IPs)
         uses: ./bot/.github/actions/warp
-        continue-on-error: ${{ secrets.IP_KEY != '' }}   # with a key, a failed WARP leaves the requests to the IP_KEY fallback
       - name: Run scraper (General, msisdn starts with ${{ matrix.shard }})
         env:
           MODE: sade
@@ -160,7 +157,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.DB_TOKEN }}
           GITHUB_REPO: ${{ env.DB_REPO }}
           GITHUB_BRANCH: main
-          IP_KEY: ${{ secrets.IP_KEY }}   # ScraperAPI key, used only after a direct request failed
         run: python bot/Nar/nar.py
       - name: Save progress
         if: always() && hashFiles('state/**') != ''
