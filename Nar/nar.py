@@ -36,10 +36,6 @@ import urllib.parse
 import urllib.request
 from typing import Optional
 
-import sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import ipkey  # noqa: E402  (ScraperAPI fallback, only after a direct request failed)
-
 API_URL = "https://esim.nar.az/api/number-discovery/stock"
 HEADERS = {
     "provider-id": "1",
@@ -91,15 +87,9 @@ def http_json(query: dict):
     return json.loads(raw.decode("utf-8"))
 
 
-def api_ok(data) -> bool:
-    return isinstance(data, dict) and data.get("code") == 200 and isinstance(data.get("data"), list)
-
-
 def fetch_items(level: int, pattern: str) -> list:
-    """Page 0 of a pattern for one level. Direct first; after a failed direct try the IP_KEY fallback is asked.
-    Retries with growing pauses, raises when both keep failing."""
+    """Page 0 of a pattern for one level. Retries with growing pauses, raises when the API keeps failing."""
     query = {"page": 0, "size": PAGE_SIZE, "levels": level, "number": pattern}
-    url = f"{API_URL}?{urllib.parse.urlencode(query)}"
     last = ""
     for attempt in range(8):
         STATS["requests"] += 1
@@ -113,9 +103,6 @@ def fetch_items(level: int, pattern: str) -> list:
             last = f"HTTP {e.code}"
         except Exception as e:  # network error, bad JSON ...
             last = str(e)[:120]
-        data = ipkey.get_json(url, HEADERS, api_ok)
-        if data is not None:
-            return data["data"]
         STATS["retries"] += 1
         time.sleep(min(60, 2 * (attempt + 1) ** 2) + random.random())
     raise RuntimeError(f"level={level} pattern={pattern}: {last}")
@@ -137,13 +124,6 @@ def fetch_levels() -> dict:
                 return levels
         except Exception as e:
             log(f"  levels alınmadı ({e}), təkrar...")
-        data = ipkey.get_json(f"{API_URL}/levels", HEADERS, lambda d: isinstance(d, dict) and isinstance(d.get("data"), list))
-        try:
-            levels = {int(x["levelId"]): str(x["name"]) for x in data["data"]} if data else {}
-        except (KeyError, TypeError, ValueError):
-            levels = {}
-        if levels:
-            return levels
         time.sleep(5 * (attempt + 1))
     raise SystemExit("XƏTA: Nar səviyyə siyahısı alınmadı — heç nə dəyişmədi.")
 
@@ -300,8 +280,7 @@ def crawl(level: int, roots: list, stats: dict, state_name: Optional[str] = None
             if time.time() - last_log > 120:
                 last_log = time.time()
                 log(f"   level {level}: nömrə={len(found)} növbə={len(queue)} sorğu={STATS['requests']} "
-                    f"təkrar={STATS['retries']} | IP_KEY sorğu: {ipkey.STATS['calls']} | "
-                    f"{(time.time() - START) / 60:.0f} dəq")
+                    f"təkrar={STATS['retries']} | {(time.time() - START) / 60:.0f} dəq")
     snapshot()  # finished crawl: a failed check after this does not need the crawl again
     return found
 
